@@ -47,29 +47,14 @@ public class StatsAPI {
         return hypixelApiKey;
     }
 
+    /**
+     * Full stats OVson has for the player (same as OVsonAPI.getPlayerStats),
+     * or null when the player has not been looked up yet. Always current.
+     */
     public static PlayerStats getPlayerStats(String playerName) {
         if (playerName == null || playerName.isEmpty()) return null;
-
-        PlayerStats cached = statsCache.get(playerName.toLowerCase());
-        if (cached != null) return cached;
-
-        PlayerStats stats = new PlayerStats(
-            playerName,
-            uuidCache.getOrDefault(playerName.toLowerCase(), ""),
-            getRank(playerName),
-            getNetworkLevel(playerName),
-            getTeamColor(playerName),
-            getBedwarsStar(playerName),
-            getFinalKills(playerName),
-            0,
-            0,
-            0,
-            getWinstreak(playerName),
-            "",
-            isNicked(playerName)
-        );
-
-        statsCache.put(playerName.toLowerCase(), stats);
+        PlayerStats stats = net.ovson.api.OVsonAPI.getPlayerStats(playerName);
+        if (stats != null) statsCache.put(playerName.toLowerCase(java.util.Locale.ROOT), stats);
         return stats;
     }
 
@@ -78,7 +63,7 @@ public class StatsAPI {
             return CompletableFuture.completedFuture(null);
         }
 
-        String cached = uuidCache.get(playerName.toLowerCase());
+        String cached = uuidCache.get(playerName.toLowerCase(java.util.Locale.ROOT));
         if (cached != null) {
             return CompletableFuture.completedFuture(cached);
         }
@@ -92,7 +77,7 @@ public class StatsAPI {
                         Json json = Json.parse(resp.body);
                         String id = json.getString("id");
                         if (id != null && !id.isEmpty()) {
-                            uuidCache.put(playerName.toLowerCase(), id);
+                            uuidCache.put(playerName.toLowerCase(java.util.Locale.ROOT), id);
                             return id;
                         }
                     } catch (Exception ignored) {}
@@ -109,7 +94,7 @@ public class StatsAPI {
 
         if (hypixelApiKey.isEmpty()) {
             CompletableFuture<Json> failed = new CompletableFuture<Json>();
-            failed.completeExceptionally(new IllegalStateException("Hypixel API Key tanimli degil! Lutfen StatsAPI.setHypixelApiKey(...) cagirin."));
+            failed.completeExceptionally(new IllegalStateException("No Hypixel API key set. Call StatsAPI.setHypixelApiKey(...) first."));
             return failed;
         }
 

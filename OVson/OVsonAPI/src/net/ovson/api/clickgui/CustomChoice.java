@@ -26,6 +26,7 @@ public final class CustomChoice extends CustomSetting {
             if (callback != null) {
                 callback.onChange(value);
             }
+            changed();
         }
     }
 

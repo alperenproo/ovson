@@ -16,10 +16,22 @@ public final class GL {
     public static native void scale(double x, double y, double z);
     
     public static native void blend(boolean enabled);
+    public static final int ZERO = 0, ONE = 1, SRC_ALPHA = 0x0302, ONE_MINUS_SRC_ALPHA = 0x0303;
+    /**
+     * Blend factors. blendFunc(SRC_ALPHA, ONE) adds light (glow, neon, lasers);
+     * set it back with blendFunc(SRC_ALPHA, ONE_MINUS_SRC_ALPHA).
+     */
+    public static native void blendFunc(int src, int dst);
     public static native void alpha(boolean enabled);
     public static native void depth(boolean enabled);
     public static native void depthMask(boolean enabled);
     public static native void depthFunc(int func);
+    /**
+     * Maps depth to [near, far] (default 0, 1). depthRange(1, 1) with
+     * depthFunc(GL_LEQUAL = 0x0203) draws only where nothing was drawn yet,
+     * e.g. only in the sky. Set it back with depthRange(0, 1).
+     */
+    public static native void depthRange(double near, double far);
     public static native void cull(boolean enabled);
     public static native void lighting(boolean enabled);
     public static native void texture2d(boolean enabled);
@@ -40,5 +52,25 @@ public final class GL {
     
     public static native void bindTexture(int id);
     public static native int getBoundTexture();
+    /** Loads an image file (PNG/JPG/BMP/TGA) into a smooth, mipmapped texture. 0 on failure. */
     public static native int loadTexture(String path);
+
+    /**
+     * Loads image bytes into a texture, e.g. a PNG inside your plugin jar:
+     * {@code GL.loadTextureBytes(readResource("/my/skin.png"), false)}.
+     * smooth=false keeps pixel art sharp (Minecraft-style skins). 0 on failure.
+     */
+    public static native int loadTextureBytes(byte[] imageData, boolean smooth);
+
+    public static native void deleteTexture(int id);
+
+    // ---- display lists: record geometry once, replay it every frame ----
+    /** Reserves a display list id (0 on failure). */
+    public static native int genList();
+    /** Starts recording GL calls into the list (they are not drawn now). */
+    public static native void newList(int id);
+    public static native void endList();
+    /** Draws a recorded list (fast: one call instead of thousands). */
+    public static native void callList(int id);
+    public static native void deleteList(int id);
 }

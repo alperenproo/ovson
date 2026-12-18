@@ -20,6 +20,7 @@ public final class CustomInput extends CustomSetting {
             if (callback != null) {
                 callback.onChange(value);
             }
+            changed();
         }
     }
 

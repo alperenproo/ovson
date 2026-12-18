@@ -11,13 +11,19 @@ public class CustomKeybind extends CustomSetting {
         return "keybind";
     }
     
-    public native boolean isPressed();
+    /** True while the bound key is held (LWJGL key code, 0 = unbound). */
+    public boolean isPressed() {
+        return keyCode > 0 && net.ovson.api.input.KeybindAPI.isKeyDown(keyCode);
+    }
     
     public int getValue() {
         return keyCode;
     }
     
     public void setValue(int keyCode) {
-        this.keyCode = keyCode;
+        if (this.keyCode != keyCode) {
+            this.keyCode = keyCode;
+            changed();
+        }
     }
 }

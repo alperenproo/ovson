@@ -24,7 +24,14 @@ public final class Async {
         SCHEDULED.schedule(r, delayMs, TimeUnit.MILLISECONDS);
     }
     
-    public static native void runOnMainThread(Runnable r);
+    /**
+     * Runs the task on the Minecraft client thread at the start of the next
+     * frame. Use it for game changes from other threads (packet events, HTTP
+     * callbacks, timers).
+     */
+    public static void runOnMainThread(Runnable r) {
+        net.ovson.api.internal.Game.queueMain(r);
+    }
     
     public static void repeat(Runnable r, long intervalMs, int times) {
         SCHEDULED.submit(() -> {

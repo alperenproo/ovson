@@ -1,10 +1,10 @@
 package net.ovson.api.clickgui;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 public final class ClickGUI {
-    private static final List<CustomModule> CUSTOM_MODULES = new ArrayList<>();
+    private static final List<CustomModule> CUSTOM_MODULES = new CopyOnWriteArrayList<>();
 
     private ClickGUI() {}
 
@@ -14,6 +14,9 @@ public final class ClickGUI {
      */
     public static void registerModule(CustomModule module) {
         if (module != null && !CUSTOM_MODULES.contains(module)) {
+            if (module.ownerLoader == null) module.ownerLoader = net.ovson.api.PluginManager.currentLoader();
+            // saved on/off state and settings from the last session
+            net.ovson.api.internal.ModuleSettingsStore.restore(module);
             CUSTOM_MODULES.add(module);
             registerModuleNative(module);
         }
@@ -31,6 +34,28 @@ public final class ClickGUI {
      */
     public static void clear() {
         CUSTOM_MODULES.clear();
+        notifyChanged();
+    }
+
+    /** Removes the modules registered by classes of the given loader (a plugin jar). */
+    public static void removeModulesOf(ClassLoader loader) {
+        if (loader == null) return;
+        if (CUSTOM_MODULES.removeIf(m -> m.ownerLoader == loader || isOwnedBy(m, loader))) {
+            notifyChanged();
+        }
+    }
+
+    /** Modules created as plain CustomModule instances are matched by their callbacks' loader. */
+    private static boolean isOwnedBy(CustomModule m, ClassLoader loader) {
+        Object owner = m.getOwnerHint();
+        return owner != null && owner.getClass().getClassLoader() == loader;
+    }
+
+    /** Tells OVson to re-read the module list. */
+    private static void notifyChanged() {
+        try {
+            registerModuleNative(null);
+        } catch (Throwable ignored) {}
     }
 
     private static native void registerModuleNative(CustomModule module);

@@ -47,14 +47,47 @@ public abstract class OVsonPlugin {
         return enabled;
     }
 
-    // Called by the C++ loader to toggle state
+    /**
+     * Turns the plugin on or off (used by the loader and the Plugins tab).
+     * On disable every event listener and ClickGUI module that belongs to
+     * this plugin is removed and a chat prefix it set is reset. If onEnable throws, the plugin
+     * stays disabled and whatever it registered is removed again.
+     */
     public final void setEnabled(boolean state) {
         if (this.enabled == state) return;
-        this.enabled = state;
+        // a user toggle (Plugins tab) is remembered for the next load
+        boolean remember = !PluginManager.isBulkChange();
         if (state) {
-            onEnable();
+            ClassLoader prev = PluginManager.enterLoader(getClass().getClassLoader());
+            try {
+                onEnable();
+                this.enabled = true;
+                if (remember) net.ovson.api.internal.PluginStates.save(getName(), true);
+            } catch (Throwable t) {
+                cleanup();
+                throw t instanceof RuntimeException ? (RuntimeException) t : new RuntimeException(t);
+            } finally {
+                PluginManager.enterLoader(prev);
+            }
         } else {
-            onDisable();
+            this.enabled = false;
+            if (remember) net.ovson.api.internal.PluginStates.save(getName(), false);
+            try {
+                onDisable();
+            } finally {
+                cleanup();
+            }
         }
+    }
+
+    private void cleanup() {
+        ClassLoader loader = getClass().getClassLoader();
+        net.ovson.api.event.EventBus.getInstance().unregisterAll(loader);
+        try {
+            net.ovson.api.clickgui.ClickGUI.removeModulesOf(loader);
+        } catch (Throwable ignored) {}
+        try {
+            net.ovson.api.chat.ChatAPI.resetPrefixOf(loader);
+        } catch (Throwable ignored) {}
     }
 }

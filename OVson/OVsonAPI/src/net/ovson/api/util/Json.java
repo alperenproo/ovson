@@ -9,7 +9,7 @@ public class Json {
     }
     
     public static Json object() {
-        return new Json(new HashMap<String, Object>());
+        return new Json(new LinkedHashMap<String, Object>());
     }
     
     public static Json array() {
@@ -130,12 +130,94 @@ public class Json {
         return false;
     }
     
+    /** Compact JSON text, e.g. {"a":1,"b":[1,2]}. */
     public String toJson() {
-        return value != null ? value.toString() : "null";
+        StringBuilder sb = new StringBuilder();
+        write(value, sb, -1, 0);
+        return sb.toString();
     }
-    
+
+    /** JSON text indented with two spaces. */
     public String toPrettyJson() {
+        StringBuilder sb = new StringBuilder();
+        write(value, sb, 2, 0);
+        return sb.toString();
+    }
+
+    @Override
+    public String toString() {
         return toJson();
+    }
+
+    /** indent < 0: compact. */
+    private static void write(Object v, StringBuilder sb, int indent, int depth) {
+        if (v instanceof Json) v = ((Json) v).value;
+        if (v == null) {
+            sb.append("null");
+        } else if (v instanceof Map) {
+            Map<?, ?> m = (Map<?, ?>) v;
+            if (m.isEmpty()) { sb.append("{}"); return; }
+            sb.append('{');
+            boolean first = true;
+            for (Map.Entry<?, ?> e : m.entrySet()) {
+                if (!first) sb.append(',');
+                first = false;
+                newline(sb, indent, depth + 1);
+                quote(String.valueOf(e.getKey()), sb);
+                sb.append(indent < 0 ? ":" : ": ");
+                write(e.getValue(), sb, indent, depth + 1);
+            }
+            newline(sb, indent, depth);
+            sb.append('}');
+        } else if (v instanceof Iterable || v instanceof Object[]) {
+            Iterable<?> it = v instanceof Object[] ? Arrays.asList((Object[]) v) : (Iterable<?>) v;
+            if (!it.iterator().hasNext()) { sb.append("[]"); return; }
+            sb.append('[');
+            boolean first = true;
+            for (Object o : it) {
+                if (!first) sb.append(',');
+                first = false;
+                newline(sb, indent, depth + 1);
+                write(o, sb, indent, depth + 1);
+            }
+            newline(sb, indent, depth);
+            sb.append(']');
+        } else if (v instanceof Number) {
+            double d = ((Number) v).doubleValue();
+            if (Double.isNaN(d) || Double.isInfinite(d)) sb.append("null");
+            else if ((v instanceof Double || v instanceof Float) && d == Math.rint(d) && Math.abs(d) < 1e15) sb.append((long) d);
+            else sb.append(v);
+        } else if (v instanceof Boolean) {
+            sb.append(v);
+        } else {
+            quote(String.valueOf(v), sb);
+        }
+    }
+
+    private static void newline(StringBuilder sb, int indent, int depth) {
+        if (indent < 0) return;
+        sb.append('\n');
+        for (int i = 0; i < indent * depth; i++) sb.append(' ');
+    }
+
+    private static void quote(String s, StringBuilder sb) {
+        sb.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"': sb.append("\\\""); break;
+                case '\\': sb.append("\\\\"); break;
+                case '\n': sb.append("\\n"); break;
+                case '\r': sb.append("\\r"); break;
+                case '\t': sb.append("\\t"); break;
+                case '\b': sb.append("\\b"); break;
+                case '\f': sb.append("\\f"); break;
+                default:
+                    if (c < 0x20) sb.append(String.format("\\u%04x", (int) c));
+                    else sb.append(c);
+            }
+        }
+        sb.append('"');
     }
     
     @SuppressWarnings("unchecked")
@@ -249,6 +331,14 @@ public class Json {
                     else if (esc == 't') sb.append('\t');
                     else if (esc == 'b') sb.append('\b');
                     else if (esc == 'f') sb.append('\f');
+                    else if (esc == 'u' && idx + 4 <= src.length()) {
+                        try {
+                            sb.append((char) Integer.parseInt(src.substring(idx, idx + 4), 16));
+                            idx += 4;
+                        } catch (NumberFormatException e) {
+                            sb.append('u');
+                        }
+                    }
                     else sb.append(esc);
                 } else {
                     sb.append(c);

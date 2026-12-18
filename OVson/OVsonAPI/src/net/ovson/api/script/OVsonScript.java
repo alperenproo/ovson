@@ -26,7 +26,9 @@ public abstract class OVsonScript extends OVsonPlugin {
         net.ovson.api.chat.ChatAPI.showClientMessage(msg);
     }
     
+    /** Plays a Minecraft sound at your position, for you only. */
     public void playSound(String sound, float volume, float pitch) {
-        net.ovson.api.world.WorldAPI.playSound(sound, volume, pitch, 0, 0, 0);
+        net.ovson.api.world.WorldAPI.playSound(sound, volume, pitch, net.ovson.api.player.PlayerAPI.getX(),
+                net.ovson.api.player.PlayerAPI.getY(), net.ovson.api.player.PlayerAPI.getZ());
     }
 }

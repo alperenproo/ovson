@@ -32,6 +32,7 @@ public final class CustomSlider extends CustomSetting {
             if (callback != null) {
                 callback.onChange(value);
             }
+            changed();
         }
     }
 

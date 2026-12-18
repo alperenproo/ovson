@@ -1,15 +1,17 @@
 #include <windows.h>
+#include "version.h"
+
+#ifndef OVSON_PAYLOAD_PATH
+#error OVSON_PAYLOAD_PATH must point to the OVson DLL built for this loader
+#endif
 
 101 ICON "ovson_logo.ico"
-1 RCDATA "..\\x64\\Release\\OVson.dll"
+1 RCDATA OVSON_PAYLOAD_PATH
 2 RCDATA "slint_cpp.dll"
-3 RCDATA "..\\LICENSE.txt"
-4 RCDATA "readme_embed.txt"
-5 RCDATA "changelog_embed.txt"
 
 1 VERSIONINFO
- FILEVERSION    3,0,2,0
- PRODUCTVERSION 3,0,2,0
+ FILEVERSION    OVSON_LOADER_VERSION_RC
+ PRODUCTVERSION OVSON_LOADER_VERSION_RC
  FILEFLAGSMASK  0x3fL
 #ifdef _DEBUG
  FILEFLAGS      0x1L
@@ -27,16 +29,16 @@ BEGIN
             VALUE "CompanyName",        "alperenproo"
             VALUE "CompanyShortName",   "alperenproo"
             VALUE "FileDescription",    "OVson Loader"
-            VALUE "FileVersion",        "3.0.2.0"
+            VALUE "FileVersion",        OVSON_LOADER_VERSION
             VALUE "InternalName",       "OVsonLoader"
             VALUE "LegalCopyright",     "Copyright (C) 2026 alperenproo. All rights reserved."
             VALUE "LegalTrademarks",    "OVson is a trademark of alperenproo."
             VALUE "OriginalFilename",   "OVsonLoader.exe"
             VALUE "ProductName",        "OVson"
             VALUE "ProductShortName",   "OVson"
-            VALUE "ProductVersion",     "3.0.2.0"
+            VALUE "ProductVersion",     OVSON_LOADER_VERSION
             VALUE "Comments",           "Loader for the OVson Minecraft Bedwars stats overlay. See LICENSE.txt for terms."
-            VALUE "Assembly Version",   "3.0.2.0"
+            VALUE "Assembly Version",   OVSON_LOADER_VERSION
             VALUE "Build Description",  "Release"
             VALUE "Build Date",         "2026"
             VALUE "Language",           "English (United States)"
@@ -49,12 +51,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",        "alperenproo"
             VALUE "FileDescription",    "OVson Yukleyici"
-            VALUE "FileVersion",        "3.0.2.0"
+            VALUE "FileVersion",        OVSON_LOADER_VERSION
             VALUE "InternalName",       "OVsonLoader"
             VALUE "LegalCopyright",     "Telif Hakki (C) 2026 alperenproo. Tum haklari saklidir."
             VALUE "OriginalFilename",   "OVsonLoader.exe"
             VALUE "ProductName",        "OVson"
-            VALUE "ProductVersion",     "3.0.2.0"
+            VALUE "ProductVersion",     OVSON_LOADER_VERSION
             VALUE "Comments",           "Minecraft Bedwars istatistik kaplamasi icin yukleyici."
             VALUE "Language",           "Turkce (Turkiye)"
         END

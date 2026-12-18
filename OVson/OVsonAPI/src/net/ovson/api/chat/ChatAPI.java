@@ -14,9 +14,49 @@ public final class ChatAPI {
     public static native void showClientMessage(String message);
 
     /**
-     * Prints a local client-side message with the default [OVson] prefix.
+     * Prints a local client-side message with OVson's prefix ("[OVson]" unless
+     * a plugin changed it with {@link #setPrefix}).
      */
     public static native void showPrefixedMessage(String message);
+
+    private static final int MAX_PREFIX = 64;
+    private static ClassLoader prefixOwner;
+
+    /**
+     * Changes the prefix of OVson's own chat messages. {@code §} colour codes
+     * work; end it with a space. One prefix is active at a time (the last one
+     * set), and OVson's own comes back when the plugin that set it is turned off.
+     *
+     * @param plugin your plugin ({@code this})
+     * @param prefix at most 64 characters, e.g. {@code "§b[My Client]§r "};
+     *               null or blank restores OVson's prefix
+     */
+    public static synchronized void setPrefix(net.ovson.api.OVsonPlugin plugin, String prefix) {
+        if (plugin == null) throw new IllegalArgumentException("plugin is null");
+        String p = prefix == null ? "" : prefix.replace('\n', ' ').replace('\r', ' ');
+        if (p.length() > MAX_PREFIX) {
+            throw new IllegalArgumentException("prefix is longer than " + MAX_PREFIX + " characters");
+        }
+        boolean blank = p.replaceAll("\u00A7.?", "").trim().isEmpty();
+        prefixOwner = blank ? null : plugin.getClass().getClassLoader();
+        setPrefix0(blank ? "" : p);
+    }
+
+    /** Restores OVson's own prefix. */
+    public static synchronized void resetPrefix() {
+        prefixOwner = null;
+        setPrefix0("");
+    }
+
+    /** Restores OVson's prefix if a plugin of this loader changed it (internal). */
+    public static synchronized void resetPrefixOf(ClassLoader loader) {
+        if (prefixOwner != null && prefixOwner == loader) resetPrefix();
+    }
+
+    /** The current prefix, with colour codes. */
+    public static native String getPrefix();
+
+    private static native void setPrefix0(String prefix);
 
     /**
      * Prints a local client-side raw JSON component message to the player's chat.

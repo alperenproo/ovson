@@ -7,6 +7,9 @@ import java.util.concurrent.CompletableFuture;
 public final class HttpClient {
     private HttpClient() {}
 
+    private static final int CONNECT_TIMEOUT_MS = 10_000;
+    private static final int READ_TIMEOUT_MS = 30_000;
+
     public static HttpResponse get(String urlStr) {
         return request("GET", urlStr, null, null);
     }
@@ -48,6 +51,8 @@ public final class HttpClient {
             URL url = new URL(urlStr);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod(method);
+            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(READ_TIMEOUT_MS);
             if (headers != null) {
                 for (Map.Entry<String, String> entry : headers.entrySet()) {
                     conn.setRequestProperty(entry.getKey(), entry.getValue());

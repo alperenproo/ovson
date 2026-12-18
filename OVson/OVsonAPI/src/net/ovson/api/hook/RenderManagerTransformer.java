@@ -4,6 +4,15 @@ import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
 
 public class RenderManagerTransformer implements ClassTransformer {
+
+    /** OneClient: a name the game runs with, published by OVson as a system property; null elsewhere. */
+    private static String mc(String key) {
+        try {
+            return System.getProperty("ovson.mc." + key);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
     private static void log(String msg) {
         try {
             String logDir = System.getenv("LOCALAPPDATA") + "\\OVson\\logs";
@@ -20,8 +29,10 @@ public class RenderManagerTransformer implements ClassTransformer {
     public byte[] transform(String className, byte[] classBytes) {
         String normName = className.replace('/', '.');
 
-        boolean isRenderGlobal = normName.equals("net.minecraft.client.renderer.RenderGlobal") || normName.equals("bfr");
-        boolean isRenderManager = normName.equals("net.minecraft.client.renderer.entity.RenderManager") || normName.equals("biu");
+        boolean isRenderGlobal = normName.equals("net.minecraft.client.renderer.RenderGlobal") || normName.equals("bfr")
+                || normName.equals(mc("C.net.minecraft.client.renderer.RenderGlobal"));
+        boolean isRenderManager = normName.equals("net.minecraft.client.renderer.entity.RenderManager") || normName.equals("biu")
+                || normName.equals(mc("C.net.minecraft.client.renderer.entity.RenderManager"));
         boolean isBadlionHitboxes = normName.equals("net.badlion.client.mods.render.Hitboxes");
 
         if (!isRenderGlobal && !isRenderManager && !isBadlionHitboxes) {
@@ -67,6 +78,31 @@ public class RenderManagerTransformer implements ClassTransformer {
                     log("[HITBOXES-DUMP] Saved class bytes to " + dumpDir + "\\Hitboxes.class");
                 } catch (Throwable t) {
                     log("[HITBOXES-DUMP] Failed to save class bytes: " + t.getMessage());
+                }
+
+                // Badlion asks this for the colour of every hitbox it draws; returning
+                // the team colour here means no Badlion draw can come out white
+                for (MethodNode mn : cn.methods) {
+                    if (!mn.name.equals("getHitboxColorForEntity") || mn.desc == null
+                            || !mn.desc.startsWith("(L") || (mn.access & Opcodes.ACC_STATIC) == 0) continue;
+                    String ret = Type.getReturnType(mn.desc).getInternalName();
+                    // the entity local is dead by the return (its stack-map frame says
+                    // `top`), so it is handed over at the head and read back at the end
+                    InsnList head = new InsnList();
+                    head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                    head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/ovson/api/hook/HitboxHook",
+                            "setBadlionColorEntity", "(Ljava/lang/Object;)V", false));
+                    mn.instructions.insertBefore(mn.instructions.getFirst(), head);
+                    for (AbstractInsnNode insn : mn.instructions.toArray()) {
+                        if (insn.getOpcode() != Opcodes.ARETURN) continue;
+                        InsnList swap = new InsnList();
+                        swap.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/ovson/api/hook/HitboxHook",
+                                "resolveBadlionColorForCurrent", "(Ljava/lang/Object;)Ljava/lang/Object;", false));
+                        swap.add(new TypeInsnNode(Opcodes.CHECKCAST, ret));
+                        mn.instructions.insertBefore(insn, swap);
+                    }
+                    modified = true;
+                    log("Hooked getHitboxColorForEntity in " + normName + mn.desc);
                 }
 
                 for (MethodNode mn : cn.methods) {
@@ -128,7 +164,8 @@ public class RenderManagerTransformer implements ClassTransformer {
 
                 for (MethodNode mn : cn.methods) {
                     boolean isDrawBox = (mn.desc != null && mn.desc.endsWith(";IIII)V")) &&
-                                        (mn.name.equals("drawOutlinedBoundingBox") || mn.name.equals("a"));
+                                        (mn.name.equals("drawOutlinedBoundingBox") || mn.name.equals("func_181563_a") || mn.name.equals("a")
+                                         || mn.name.equals(mc("M.net.minecraft.client.renderer.RenderGlobal.drawOutlinedBoundingBox")));
                     if (isDrawBox) {
                         log("[BFR-DUMP] Method: " + mn.name + mn.desc + " maxStack=" + mn.maxStack + " maxLocals=" + mn.maxLocals);
                         int idx = 0;
@@ -192,7 +229,8 @@ public class RenderManagerTransformer implements ClassTransformer {
                 for (MethodNode mn : cn.methods) {
                     boolean isRenderDebugBoundingBox = 
                         (mn.desc != null && mn.desc.endsWith("DDDFF)V")) &&
-                        (mn.name.equals("renderDebugBoundingBox") || mn.name.equals("b"));
+                        (mn.name.equals("renderDebugBoundingBox") || mn.name.equals("func_85094_b") || mn.name.equals("b")
+                         || mn.name.equals(mc("M.net.minecraft.client.renderer.entity.RenderManager.renderDebugBoundingBox")));
 
                     if (isRenderDebugBoundingBox) {
                         log("Hooking renderDebugBoundingBox in " + normName + "." + mn.name + mn.desc);

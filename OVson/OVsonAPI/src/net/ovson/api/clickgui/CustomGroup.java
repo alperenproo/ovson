@@ -9,8 +9,18 @@ public class CustomGroup extends CustomSetting {
         super(name);
     }
     
+    private CustomModule module;
+
     public void addSetting(CustomSetting setting) {
         children.add(setting);
+        if (module != null) setting.attach(module);
+    }
+
+    @Override
+    void attach(CustomModule module) {
+        super.attach(module);
+        this.module = module;
+        for (CustomSetting child : children) child.attach(module);
     }
     
     public List<CustomSetting> getChildren() {

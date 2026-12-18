@@ -10,6 +10,12 @@ public final class HitboxHook {
     public static native int resolveBoxColor(Object bb, int originalRed, int originalGreen, int originalBlue);
     public static native int resolveEntityColor(Object entity);
     public static native void debugLog(String msg);
+    // the entity being drawn lives on the native side: clients like Badlion
+    // load this class in several loaders, and each copy has its own statics
+    public static native void beginEntity(int color);
+    public static native void endEntity();
+    /** -2: no entity is being drawn; -1: one is, without a team colour; else its RGB. */
+    public static native int currentEntityColor();
 
     public static void log(String msg) {
         try {
@@ -325,10 +331,32 @@ public final class HitboxHook {
             return false;
         }
     }
+    /** The entity's team colour (RGB), or -1. Keeps the last colour found when a lookup comes back empty. */
+    private static int teamColorFor(Object entity) {
+        if (entity == null) return -1;
+        int col = -1;
+        try {
+            if (!isTeamColoredHitboxesEnabled()) return -1;
+            col = resolveEntityColor(entity);
+        } catch (Throwable ignored) {}
+        if (col == 0xFFFFFF) col = -1;
+        synchronized (s_lastEntityColor) {
+            if (col != -1) s_lastEntityColor.put(entity, col);
+            else {
+                Integer prev = s_lastEntityColor.get(entity);
+                if (prev != null) col = prev;
+            }
+        }
+        return col;
+    }
+
     public static void onBeginRenderEntity(Object entity, double x, double y, double z) {
         try {
             s_currentEntity = null;
             s_currentEntityColor = -1;
+            int col = teamColorFor(entity);
+            // always paired with endEntity (injected before every return)
+            try { beginEntity(col); } catch (Throwable ignored) {}
             if (entity == null) return;
             if (s_mcClassLoader == null) s_mcClassLoader = entity.getClass().getClassLoader();
 
@@ -350,9 +378,6 @@ public final class HitboxHook {
                 log(sb.toString());
             }
 
-            if (!isTeamColoredHitboxesEnabled()) return;
-
-            int col = resolveEntityColor(entity);
             if (col != -1) {
                 s_currentEntity = entity;
                 s_currentEntityColor = col;
@@ -366,7 +391,10 @@ public final class HitboxHook {
     public static void onEndRenderEntity() {
         s_currentEntity = null;
         s_currentEntityColor = -1;
+        try { endEntity(); } catch (Throwable ignored) {}
     }
+
+    private static final java.util.Map<Object, Integer> s_lastEntityColor = new java.util.WeakHashMap<>();
 
     public static void updateBoxColor(Object bb, int originalRed, int originalGreen, int originalBlue) {
         try {
@@ -386,10 +414,10 @@ public final class HitboxHook {
                 return;
             }
 
-            int col = -1;
-            if (s_currentEntity != null && s_currentEntityColor != -1) {
-                col = s_currentEntityColor;
-            } else {
+            int col;
+            try { col = currentEntityColor(); } catch (Throwable unbound) { col = -2; }
+            if (col == -2) {
+                // drawn outside a hooked entity render: match the box to a player
                 col = resolveBoxColor(bb, originalRed, originalGreen, originalBlue);
             }
 
@@ -418,7 +446,8 @@ public final class HitboxHook {
 
     public static int getBoxRed(Object bb, int originalRed) {
         try {
-            if (s_lastColor == -1 || bb != s_lastBb) {
+            // updateBoxColor already ran for this box (it is injected first)
+            if (bb != s_lastBb) {
                 updateBoxColor(bb, originalRed, s_lastOrigG, s_lastOrigB);
             }
             if (s_lastColor != -1 && (bb == s_lastBb || bb == null)) {
@@ -459,13 +488,26 @@ public final class HitboxHook {
     private static java.lang.reflect.Constructor<?> s_uConstructor = null;
     private static boolean s_uInitDone = false;
 
+    // set at the head of Badlion's getHitboxColorForEntity, read at its return
+    private static Object s_badlionColorEntity;
+
+    public static void setBadlionColorEntity(Object entity) {
+        s_badlionColorEntity = entity;
+    }
+
+    public static Object resolveBadlionColorForCurrent(Object defaultColor) {
+        Object entity = s_badlionColorEntity;
+        s_badlionColorEntity = null;
+        return resolveBadlionColor(defaultColor, entity);
+    }
+
     public static Object resolveBadlionColor(Object defaultColor, Object entity) {
         try {
             if (!isTeamColoredHitboxesEnabled() || entity == null || defaultColor == null) return defaultColor;
             if (!isPlayerEntity(entity)) return defaultColor;
 
-            int color = resolveEntityColor(entity);
-            if (color == -1 || color == 0xFFFFFF) return defaultColor;
+            int color = teamColorFor(entity);
+            if (color == -1) return defaultColor;
 
             int r = (color >> 16) & 0xFF;
             int g = (color >> 8) & 0xFF;

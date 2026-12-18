@@ -139,7 +139,7 @@ public class ChatBuilder {
     }
 
     private static String parseColorName(String name) {
-        name = name.toLowerCase().trim();
+        name = name.toLowerCase(java.util.Locale.ROOT).trim();
         if (name.length() == 1) return parseColorChar(name.charAt(0));
         switch (name) {
             case "black": return "black";

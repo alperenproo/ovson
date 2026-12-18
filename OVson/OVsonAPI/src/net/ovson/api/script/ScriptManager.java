@@ -29,6 +29,11 @@ public class ScriptManager {
     private static volatile boolean running = false;
     private static Object eventListener = null;
     
+    /** True while at least one script is loaded. */
+    public static boolean hasScripts() {
+        return !activeScripts.isEmpty();
+    }
+
     public static void init(File rootDir) {
         scriptDir = new File(rootDir, "scripts");
         if (!scriptDir.exists()) {
@@ -49,7 +54,10 @@ public class ScriptManager {
                 for (OVsonScript script : copy) {
                     if (script.isEnabled()) {
                         try {
-                            if (!script.onChat(e.getMessage(), 0)) {
+                            String msg = e.getMessage();
+                            // Hypixel's /locraw answer: {"server":"...","gametype":...}
+                            if (msg != null && msg.startsWith("{\"server\"")) script.onLocRaw(msg);
+                            if (!script.onChat(msg, 0)) {
                                 e.setCancelled(true);
                             }
                         } catch (Throwable t) {
@@ -67,24 +75,9 @@ public class ScriptManager {
         
         EventBus.getInstance().register(eventListener);
         
+        // Scripts tick from TickEvent (20/s on the client thread); no extra thread.
         running = true;
-        if (tickerThread == null || !tickerThread.isAlive()) {
-            tickerThread = new Thread(() -> {
-                while (running) {
-                    try {
-                        tickAllScripts();
-                        Thread.sleep(50);
-                    } catch (InterruptedException ie) {
-                        break;
-                    } catch (Throwable t) {
-                        t.printStackTrace();
-                    }
-                }
-            }, "OVson-ScriptManager-Ticker");
-            tickerThread.setDaemon(true);
-            tickerThread.start();
-        }
-        
+
         loadScripts();
     }
 
@@ -113,7 +106,7 @@ public class ScriptManager {
         activeScripts.clear();
         for (OVsonScript script : copy) {
             try {
-                script.setEnabled(false);
+                net.ovson.api.PluginManager.setEnabledQuietly(script, false);
             } catch (Throwable ex) {
                 ex.printStackTrace();
             }
@@ -201,15 +194,15 @@ public class ScriptManager {
                 OVsonScript instance = (OVsonScript) clazz.getDeclaredConstructor().newInstance();
                 
                 instance.onLoad();
-                instance.setEnabled(true);
+                net.ovson.api.PluginManager.enableIfWanted(instance);
                 activeScripts.add(instance);
                 net.ovson.api.PluginManager.registerPlugin(instance);
                 
                 logPw.println("  [ScriptManager] Successfully loaded and enabled script: " + scriptName);
-                net.ovson.api.chat.ChatAPI.showClientMessage("\u00A7a[OVson] Loaded Script: " + scriptName);
+                net.ovson.api.chat.ChatAPI.showPrefixedMessage("\u00A7aLoaded Script: " + scriptName);
             } else {
                 logPw.println("  [ScriptManager] ERROR: Compilation failed for " + scriptName + ": " + compilerOutput.toString());
-                net.ovson.api.chat.ChatAPI.showClientMessage("\u00A7c[OVson] Compilation error: " + scriptName);
+                net.ovson.api.chat.ChatAPI.showPrefixedMessage("\u00A7cCompilation error: " + scriptName);
                 String err = compilerOutput.toString().trim();
                 if (err.length() > 0) {
                     for (String errLine : err.split("\n")) {
@@ -225,7 +218,7 @@ public class ScriptManager {
                     logPw.println("  [ScriptManager] EXCEPTION loading " + scriptName + ": " + e.toString());
                     e.printStackTrace(logPw);
                 }
-                net.ovson.api.chat.ChatAPI.showClientMessage("\u00A7c[OVson] Error loading " + scriptName + ": " + e.getMessage());
+                net.ovson.api.chat.ChatAPI.showPrefixedMessage("\u00A7cError loading " + scriptName + ": " + e.getMessage());
             } catch (Throwable ignored) {}
         }
     }

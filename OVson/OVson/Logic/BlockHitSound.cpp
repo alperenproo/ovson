@@ -177,7 +177,7 @@ jmethodID findMethod(
   if (!env || !cls) return nullptr;
   for (const auto &candidate : candidates) {
     jmethodID method =
-        env->GetMethodID(cls, candidate.first, candidate.second);
+        Remap::methodID(env, cls, candidate.first, candidate.second);
     if (method) return method;
     clearJniException(env);
   }
@@ -190,7 +190,7 @@ jmethodID findStaticMethod(
   if (!env || !cls) return nullptr;
   for (const auto &candidate : candidates) {
     jmethodID method =
-        env->GetStaticMethodID(cls, candidate.first, candidate.second);
+        Remap::staticMethodID(env, cls, candidate.first, candidate.second);
     if (method) return method;
     clearJniException(env);
   }
@@ -202,7 +202,7 @@ jfieldID findField(
     std::initializer_list<std::pair<const char *, const char *>> candidates) {
   if (!env || !cls) return nullptr;
   for (const auto &candidate : candidates) {
-    jfieldID field = env->GetFieldID(cls, candidate.first, candidate.second);
+    jfieldID field = Remap::fieldID(env, cls, candidate.first, candidate.second);
     if (field) return field;
     clearJniException(env);
   }

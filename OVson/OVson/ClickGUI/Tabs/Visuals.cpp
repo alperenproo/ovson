@@ -19,59 +19,140 @@
 namespace Render {
 namespace Tabs {
 
-void renderVisuals(TabCtx &ctx) {
+static float s_sortColumnBtnY = 0.0f;
+static float s_sortOrderBtnY = 0.0f;
+static float s_tabDisplayBtnY = 0.0f;
+static float s_dropdownBtnX = 0.0f;
+static float s_dropdownBtnW = 0.0f;
+static bool  s_ddMenuOpen = false;
+static float s_ddMenuX = 0.0f, s_ddMenuY = 0.0f, s_ddMenuW = 0.0f,
+             s_ddMenuH = 0.0f;
+
+static void drawSettingsCard(TabCtx &ctx, const char *title, const char *desc, bool &val,
+                             int id, float &cy_ref);
+
+
+static void visualsCardStatsOverlay(TabCtx &ctx) {
+
   using namespace ClickGUIState;
-  static float s_sortColumnBtnY = 0.0f;
-  static float s_sortOrderBtnY = 0.0f;
-  static float s_tabDisplayBtnY = 0.0f;
-  static float s_dropdownBtnX = 0.0f;
-  static float s_dropdownBtnW = 0.0f;
   const float mainX = ctx.mainX;
   const float cx    = ctx.cx;
   float      &cy    = ctx.cy;
   const float mx    = ctx.mx;
   const float my    = ctx.my;
   const bool  lClick = ctx.lClick;
-  const bool  clickEvent = ctx.clickEvent;
+  const bool  clickEvent =
+      ctx.clickEvent &&
+      !(s_ddMenuOpen &&
+        isHovered(ctx.mx, ctx.my, s_ddMenuX, s_ddMenuY, s_ddMenuW, s_ddMenuH));
   const float alpha = ctx.alpha;
-
-  if (s_moduleSearch.empty()) {
-    drawSectionLabel(cx, cy, "Overlays", alpha);
-    cy += 40;
-  }
-  auto drawSettingsCard = [&](const char *title, const char *desc, bool &val,
-                              int id, float &cy_ref) {
-    if (!shouldShowInSearch(title, desc)) return;
-    bool hover = isHovered(mx, my, mainX + 190, cy_ref - 10, g_w - 210, 62);
+  if (shouldShowInSearch("Stats Overlay",
+                         "Display player skill metrics in a table opacity scale compact")) {
+    bool ovEnabled = StatsOverlay::isEnabled();
+    const float panelX = mainX + 190;
+    const float panelW = g_w - 210;
+    const float cardY = cy - 10;
+    const float topH = 62.0f;
+    const float rowH = 36.0f;
+    const float cardTarget = ovEnabled ? topH + 8.0f + rowH * 3 + 6.0f : topH;
+    const float cardH = cardExpandHeight("vis.stats", cardTarget);
+    bool cardHover = isHovered(mx, my, panelX, cardY, panelW, cardH);
+    bool toggleHover = isHovered(mx, my, panelX, cardY, panelW, topH);
 
     glDisable(GL_TEXTURE_2D);
-    drawThemeCard(mainX + 190, cy_ref - 10, g_w - 210, 62, hover, alpha, val);
+    drawThemeCard(panelX, cardY, panelW, cardH, cardHover, alpha, ovEnabled);
     glEnable(GL_TEXTURE_2D);
+    CardClip _clip(panelX, cardY, panelW, cardH, cardH != cardTarget);
 
-    g_guiFont.drawString(cx, cy_ref, title, applyAlpha(0xFFFFFFFF, alpha));
-    g_guiFont.drawString(cx, cy_ref + 18, desc, applyAlpha(0xFFA0A0A5, alpha),
-                         0.45f);
+    drawSearchText(cx, cardTitleY(cy - 10), "Stats Overlay", applyAlpha(0xFFFFFFFF, alpha), kCardTitleScale);
+    drawSearchText(cx, cardDescY(cy - 10), "Display player skill metrics in a table",
+                         applyAlpha(0xFFA0A0A5, alpha), kCardDescScale);
 
     float swX = mainX + g_w - 65;
-    drawSwitch(id, swX, cy_ref + 5, val, hover, alpha);
+    glDisable(GL_TEXTURE_2D);
+    drawSwitch(1, swX, cardSwitchY(cy - 10), ovEnabled, toggleHover, alpha);
+    glEnable(GL_TEXTURE_2D);
+    if (clickEvent && toggleHover)
+      StatsOverlay::setEnabled(!ovEnabled);
 
-    if (clickEvent && hover) {
-      val = !val;
+    if (cardH > topH + 0.5f) {  // stays drawn while collapsing
+      glDisable(GL_TEXTURE_2D);
+      RenderUtils::drawRect(panelX + 16, cardY + topH, panelW - 32, 1.0f,
+                            0xFFFFFFFF, 0.06f * alpha);
+      glEnable(GL_TEXTURE_2D);
+
+      const float labelX = cx;
+      const float sliderX = cx + 110.0f;
+      const float inputW = 58.0f;
+      const float inputX = panelX + panelW - 16.0f - inputW;
+      const float sliderW = inputX - 16.0f - sliderX;
+      float rowY = cardY + topH + 8.0f;
+
+      drawTextV(labelX, rowY, rowH, "Opacity", applyAlpha(0xFFA0A0A5, alpha), 0.42f);
+      {
+        float v = Config::getOvOpacity();
+        glDisable(GL_TEXTURE_2D);
+        bool ch = drawSlider(3100, sliderX, rowY + rowH * 0.5f - 3.0f, sliderW,
+                             6.0f, v, 0.2f, 1.0f, mx, my, lClick, alpha);
+        glEnable(GL_TEXTURE_2D);
+        float pct = v * 100.0f;
+        ch = drawNumericInput(3100, inputX, rowY + (rowH - 25.0f) * 0.5f,
+                              inputW, 25.0f, pct, 20.0f, 100.0f, 0, "%", mx, my,
+                              clickEvent, alpha) || ch;
+        if (pct != v * 100.0f) v = pct / 100.0f;
+        if (ch) Config::setOvOpacity(v);
+      }
+      rowY += rowH;
+
+      drawTextV(labelX, rowY, rowH, "Scale", applyAlpha(0xFFA0A0A5, alpha), 0.42f);
+      {
+        float v = Config::getOvScale();
+        glDisable(GL_TEXTURE_2D);
+        bool ch = drawSlider(3101, sliderX, rowY + rowH * 0.5f - 3.0f, sliderW,
+                             6.0f, v, 0.7f, 1.5f, mx, my, lClick, alpha);
+        glEnable(GL_TEXTURE_2D);
+        float pct = v * 100.0f;
+        ch = drawNumericInput(3101, inputX, rowY + (rowH - 25.0f) * 0.5f,
+                              inputW, 25.0f, pct, 70.0f, 150.0f, 0, "%", mx, my,
+                              clickEvent, alpha) || ch;
+        if (pct != v * 100.0f) v = pct / 100.0f;
+        if (ch) Config::setOvScale(v);
+      }
+      rowY += rowH;
+
+      drawTextV(labelX, rowY, rowH, "Compact rows", applyAlpha(0xFFA0A0A5, alpha), 0.42f);
+      {
+        bool compact = Config::isOvCompact();
+        bool hRow = isHovered(mx, my, panelX, rowY, panelW, rowH);
+        glDisable(GL_TEXTURE_2D);
+        drawSwitch(3102, swX, rowY + (rowH - 18.0f) * 0.5f, compact, hRow, alpha);
+        glEnable(GL_TEXTURE_2D);
+        if (clickEvent && hRow)
+          Config::setOvCompact(!compact);
+      }
     }
-    cy_ref += 72;
-  };
+    cy += cardH + 10.0f;
+  }
+}
 
-  bool ovEnabled = StatsOverlay::isEnabled();
-  bool oldOv = ovEnabled;
-  drawSettingsCard("Stats Overlay",
-                   "Display player skill metrics in a table", ovEnabled,
-                   1, cy);
-  if (ovEnabled != oldOv)
-    StatsOverlay::setEnabled(ovEnabled);
+static void visualsCardMotionBlur(TabCtx &ctx) {
+
+  using namespace ClickGUIState;
+  const float mainX = ctx.mainX;
+  const float cx    = ctx.cx;
+  float      &cy    = ctx.cy;
+  const float mx    = ctx.mx;
+  const float my    = ctx.my;
+  const bool  lClick = ctx.lClick;
+  const bool  clickEvent =
+      ctx.clickEvent &&
+      !(s_ddMenuOpen &&
+        isHovered(ctx.mx, ctx.my, s_ddMenuX, s_ddMenuY, s_ddMenuW, s_ddMenuH));
+  const float alpha = ctx.alpha;
 
   bool notifEnabled = Config::isNotificationsEnabled();
   bool oldNotif = notifEnabled;
-  drawSettingsCard("Refined Notifications",
+  drawSettingsCard(ctx, "Refined Notifications",
                    "Enable toast alerts", notifEnabled, 2, cy);
   if (notifEnabled != oldNotif) {
     Config::setNotificationsEnabled(notifEnabled);
@@ -79,7 +160,7 @@ void renderVisuals(TabCtx &ctx) {
 
   bool techEnabled = Config::isTechEnabled();
   bool oldTech = techEnabled;
-  drawSettingsCard("Tech Overlay", "Show technical JNI and system metrics",
+  drawSettingsCard(ctx, "Tech Overlay", "Show technical JNI and system metrics",
                    techEnabled, 9, cy);
   if (techEnabled != oldTech) {
     Config::setTechEnabled(techEnabled);
@@ -87,7 +168,7 @@ void renderVisuals(TabCtx &ctx) {
 
   bool tcbEnabled = Config::isTeamColoredHitboxesEnabled();
   bool oldTcb = tcbEnabled;
-  drawSettingsCard("Team Hitboxes",
+  drawSettingsCard(ctx, "Team Hitboxes",
                    "Colours F3+B hitboxes depending on player's team",
                    tcbEnabled, 10, cy);
   if (tcbEnabled != oldTcb) {
@@ -95,41 +176,59 @@ void renderVisuals(TabCtx &ctx) {
   }
 
   bool blurEnabled = Config::isMotionBlurEnabled();
-  if (shouldShowInSearch("Motion Blur", "Adds motion blur")) {
+  if (shouldShowInSearch("Motion Blur", "Camera blur and phosphor trails")) {
     const float panelX = mainX + 190;
     const float panelW = g_w - 210;
     const float cardY = cy - 10;
     const float topH = 62.0f;
-    const float cardH = blurEnabled ? 104.0f : topH;
+    const int blurMode = Config::getMotionBlurMode();
+    // rows: mode, intensity, then quality (camera) and/or trail blend
+    const bool handSharp = Config::isMotionBlurKeepHandSharp();
+    const int blurRows = 3 + (blurMode != 1 ? 1 : 0) + (blurMode != 0 ? 1 : 0) + (handSharp ? 0 : 1);
+    const float cardTarget = blurEnabled ? topH + 14.0f + blurRows * 36.0f : topH;
+    const float cardH = cardExpandHeight("vis.blur", cardTarget);
     bool cardHover = isHovered(mx, my, panelX, cardY, panelW, cardH);
     bool toggleHover = isHovered(mx, my, panelX, cardY, panelW, topH);
 
     glDisable(GL_TEXTURE_2D);
     drawThemeCard(panelX, cardY, panelW, cardH, cardHover, alpha, blurEnabled);
     glEnable(GL_TEXTURE_2D);
+    CardClip _clip(panelX, cardY, panelW, cardH, cardH != cardTarget);
 
-    g_guiFont.drawString(cx, cy, "Motion Blur", applyAlpha(0xFFFFFFFF, alpha));
-    g_guiFont.drawString(cx, cy + 18,
-                         "Adds motion blur",
-                         applyAlpha(0xFFA0A0A5, alpha), 0.45f);
+    drawSearchText(cx, cardTitleY(cy - 10), "Motion Blur", applyAlpha(0xFFFFFFFF, alpha), kCardTitleScale);
+    drawSearchText(cx, cardDescY(cy - 10),
+                         "Camera blur and phosphor trails",
+                         applyAlpha(0xFFA0A0A5, alpha), kCardDescScale);
 
     float swX = mainX + g_w - 65;
     glDisable(GL_TEXTURE_2D);
-    drawSwitch(4, swX, cy + 5, blurEnabled, toggleHover, alpha);
+    drawSwitch(4, swX, cardSwitchY(cy - 10), blurEnabled, toggleHover, alpha);
     glEnable(GL_TEXTURE_2D);
     if (clickEvent && toggleHover) {
       blurEnabled = !blurEnabled;
       Config::setMotionBlurEnabled(blurEnabled);
     }
 
-    if (blurEnabled) {
+    if (cardH > topH + 0.5f) {
       glDisable(GL_TEXTURE_2D);
       RenderUtils::drawRect(panelX + 16, cardY + topH, panelW - 32, 1.0f,
                             0xFFFFFFFF, 0.06f * alpha);
       glEnable(GL_TEXTURE_2D);
       float rowY = cardY + topH + 12.0f;
-      g_guiFont.drawString(cx, rowY, "Blur Intensity",
-                           applyAlpha(0xFFA0A0A5, alpha), 0.42f);
+      const float segX = cx + 110.0f, segW = panelW - 240.0f, segH = 22.0f;
+      auto segmentRow = [&](const char *label, const char *const *items, int count, int sel) {
+        drawTextV(cx, rowY - 6.0f, 25.0f, label, applyAlpha(kFieldLabelColor, alpha), kFieldLabelScale);
+        const int hit = drawSegmented(segX, rowY - 5.0f, segW, segH, items, count, sel, mx, my,
+                                      clickEvent, alpha);
+        glEnable(GL_TEXTURE_2D);
+        rowY += 36.0f;
+        return hit;
+      };
+      static const char *const kModes[] = {"Camera", "Phosphor", "Both"};
+      int hit = segmentRow("Type", kModes, 3, blurMode);
+      if (hit >= 0 && hit != blurMode) Config::setMotionBlurMode(hit);
+      drawTextV(cx, rowY - 6.0f, 25.0f, "Blur Intensity",
+                applyAlpha(kFieldLabelColor, alpha), kFieldLabelScale);
       float val = Config::getMotionBlurAmount();
       glDisable(GL_TEXTURE_2D);
       bool ch = drawSlider(80, cx + 110, rowY + 6, panelW - 240, 6.0f, val, 0.0f,
@@ -142,12 +241,57 @@ void renderVisuals(TabCtx &ctx) {
       if (percentage != val * 100.0f)
         val = percentage / 100.0f;
       if (ch) Config::setMotionBlurAmount(val);
+      rowY += 36.0f;
+      if (blurMode != 1) {
+        static const char *const kQuality[] = {"Low", "Medium", "High"};
+        hit = segmentRow("Quality", kQuality, 3, Config::getMotionBlurQuality());
+        if (hit >= 0) Config::setMotionBlurQuality(hit);
+      }
+      if (blurMode != 0) {
+        static const char *const kBlend[] = {"Smooth", "Bright", "Soft"};
+        hit = segmentRow("Phosphor", kBlend, 3, Config::getMotionBlurTrailBlend());
+        if (hit >= 0) Config::setMotionBlurTrailBlend(hit);
+      }
+      static const char *const kHand[] = {"Sharp", "Blurred"};
+      hit = segmentRow("Held Item", kHand, 2, handSharp ? 0 : 1);
+      if (hit >= 0) Config::setMotionBlurKeepHandSharp(hit == 0);
+      if (!handSharp) {
+        drawTextV(cx, rowY - 6.0f, 25.0f, "Hand Intensity",
+                  applyAlpha(kFieldLabelColor, alpha), kFieldLabelScale);
+        float hv = Config::getMotionBlurHandAmount();
+        glDisable(GL_TEXTURE_2D);
+        bool hch = drawSlider(81, cx + 110, rowY + 6, panelW - 240, 6.0f, hv, 0.0f, 1.0f,
+                              mx, my, lClick, alpha);
+        glEnable(GL_TEXTURE_2D);
+        float hp = hv * 100.0f;
+        hch = drawNumericInput(81, panelX + panelW - 58.0f, rowY - 6.0f, 54.0f, 25.0f, hp,
+                               0.0f, 100.0f, 0, "%", mx, my, clickEvent, alpha) || hch;
+        if (hp != hv * 100.0f) hv = hp / 100.0f;
+        if (hch) Config::setMotionBlurHandAmount(hv);
+        rowY += 36.0f;
+      }
     }
     cy += cardH + 10.0f;
   }
+}
+
+static void visualsCardNameTags(TabCtx &ctx) {
+
+  using namespace ClickGUIState;
+  const float mainX = ctx.mainX;
+  const float cx    = ctx.cx;
+  float      &cy    = ctx.cy;
+  const float mx    = ctx.mx;
+  const float my    = ctx.my;
+  const bool  lClick = ctx.lClick;
+  const bool  clickEvent =
+      ctx.clickEvent &&
+      !(s_ddMenuOpen &&
+        isHovered(ctx.mx, ctx.my, s_ddMenuX, s_ddMenuY, s_ddMenuW, s_ddMenuH));
+  const float alpha = ctx.alpha;
 
   bool nameTagsEnabled = Config::isNameTagsEnabled();
-  if (shouldShowInSearch("NameTags", "Draws customizable player name tags in 3D world")) {
+  if (shouldShowInSearch("NameTags", "Adds Bedwars stats to players' own name tags")) {
     const float panelX = mainX + 190;
     const float panelW = g_w - 210;
     const float cardY = cy - 10;
@@ -166,9 +310,7 @@ void renderVisuals(TabCtx &ctx) {
       return "?";
     };
 
-    const float heightRowY  = cardY + topH + 9.0f;
-    const float heightRowH  = 30.0f;
-    const float statsLabelY = heightRowY + heightRowH + 6.0f;
+    const float statsLabelY = cardY + topH + 12.0f;
     const float chipsTop    = statsLabelY + 22.0f;
     const float chipH = 30.0f, gap = 9.0f, padX = 13.0f, numW = 14.0f;
     const float tscale = 0.45f;
@@ -189,7 +331,8 @@ void renderVisuals(TabCtx &ctx) {
       }
     }
     float chipsBottom = rc.empty() ? chipsTop + chipH : chipsTop + rc.back().y + chipH;
-    float cardH = nameTagsEnabled ? (chipsBottom + 12.0f - cardY) : topH;
+    const float cardTarget = nameTagsEnabled ? (chipsBottom + 12.0f - cardY) : topH;
+    const float cardH = cardExpandHeight("vis.nametags", cardTarget);
 
     bool cardHover   = isHovered(mx, my, panelX, cardY, panelW, cardH);
     bool toggleHover = isHovered(mx, my, panelX, cardY, panelW, topH);
@@ -198,46 +341,33 @@ void renderVisuals(TabCtx &ctx) {
     drawThemeCard(panelX, cardY, panelW, cardH, cardHover, alpha,
                   nameTagsEnabled);
     glEnable(GL_TEXTURE_2D);
+    CardClip _clip(panelX, cardY, panelW, cardH, cardH != cardTarget);
 
-    g_guiFont.drawString(cx, cardY + 10, "NameTags",
-                         applyAlpha(0xFFFFFFFF, alpha));
-    g_guiFont.drawString(cx, cardY + 28,
-                         "Renders the Bedwars stats above every nearby player",
-                         applyAlpha(0xFFA0A0A5, alpha), 0.45f);
+    drawSearchText(cx, cardTitleY(cardY), "NameTags",
+                         applyAlpha(0xFFFFFFFF, alpha), kCardTitleScale);
+    drawSearchText(cx, cardDescY(cardY),
+                         "Adds Bedwars stats to players' own name tags",
+                         applyAlpha(0xFFA0A0A5, alpha), kCardDescScale);
     float swX = mainX + g_w - 65;
     glDisable(GL_TEXTURE_2D);
-    drawSwitch(7, swX, cardY + 15, nameTagsEnabled, toggleHover, alpha);
+    drawSwitch(7, swX, cardSwitchY(cardY), nameTagsEnabled, toggleHover, alpha);
     glEnable(GL_TEXTURE_2D);
     if (clickEvent && toggleHover) {
       nameTagsEnabled = !nameTagsEnabled;
       Config::setNameTagsEnabled(nameTagsEnabled);
     }
 
-    if (nameTagsEnabled) {
+    if (cardH > topH + 0.5f) {
       glDisable(GL_TEXTURE_2D);
       RenderUtils::drawRect(panelX + 16, cardY + topH, panelW - 32, 1.0f,
                             0xFFFFFFFF, 0.06f * alpha);
       glEnable(GL_TEXTURE_2D);
 
-      float h = Config::getNameTagHeight();
-      g_guiFont.drawString(lx, heightRowY + heightRowH * 0.5f - 6.0f,
-                           "Label height", applyAlpha(0xFFFFFFFF, alpha), 0.45f);
-      float hv = h;
-      glDisable(GL_TEXTURE_2D);
-      bool ch = drawSlider(2500, lx + 92.0f, heightRowY + heightRowH * 0.5f,
-                           (rx - 52.0f) - (lx + 92.0f), 6.0f, hv, 0.5f, 4.0f, mx,
-                           my, lClick, alpha);
-      glEnable(GL_TEXTURE_2D);
-      ch = drawNumericInput(2500, rx - 56.0f,
-                            heightRowY + heightRowH * 0.5f - 13.0f, 56.0f,
-                            25.0f, hv, 0.5f, 4.0f, 1, "m", mx, my,
-                            clickEvent, alpha) || ch;
-      if (ch) Config::setNameTagHeight(hv);
-
-      drawSectionLabel(lx, statsLabelY, "Stats", alpha);
-      g_guiFont.drawString(lx + 58, statsLabelY + 2,
-                           "click to toggle  -  drag to reorder",
-                           applyAlpha(0xFF6E6E78, alpha), 0.38f);
+      drawTextV(lx, statsLabelY, 18.0f, "Stats",
+                applyAlpha(kFieldLabelColor, alpha), kFieldLabelScale);
+      drawTextV(lx + textW("Stats", kFieldLabelScale) + 10.0f, statsLabelY, 18.0f,
+                "click to toggle  -  drag to reorder",
+                applyAlpha(kFieldHintColor, alpha), 0.34f);
 
       static int  s_chipDrag  = -1;
       static int  s_chipPress = -1;
@@ -291,13 +421,11 @@ void renderVisuals(TabCtx &ctx) {
         if (en) {
           char nb[4];
           snprintf(nb, sizeof(nb), "%d", ++enRank);
-          g_guiFont.drawString(tx, y + chipH * 0.5f - 6.0f, nb,
-                               applyAlpha(0xB0FFFFFF, alpha), tscale);
+          drawTextV(tx, y, chipH, nb, applyAlpha(0xB0FFFFFF, alpha), tscale);
           tx += numW;
         }
-        g_guiFont.drawString(tx, y + chipH * 0.5f - 6.0f, labelFor(k),
-                             applyAlpha(en ? 0xFFFFFFFF : 0xFFA0A0A8, alpha),
-                             tscale);
+        drawTextV(tx, y, chipH, labelFor(k),
+                  applyAlpha(en ? 0xFFFFFFFF : 0xFFA0A0A8, alpha), tscale);
       }
 
       if (clickEvent) {
@@ -329,26 +457,40 @@ void renderVisuals(TabCtx &ctx) {
 
     cy += cardH + 10.0f;
   }
+}
 
+static void visualsCardTableCustomization(TabCtx &ctx) {
+
+  using namespace ClickGUIState;
+  const float mainX = ctx.mainX;
+  const float cx    = ctx.cx;
+  float      &cy    = ctx.cy;
+  const float mx    = ctx.mx;
+  const float my    = ctx.my;
+  const bool  lClick = ctx.lClick;
+  const bool  clickEvent =
+      ctx.clickEvent &&
+      !(s_ddMenuOpen &&
+        isHovered(ctx.mx, ctx.my, s_ddMenuX, s_ddMenuY, s_ddMenuW, s_ddMenuH));
+  const float alpha = ctx.alpha;
   if (shouldShowInSearch("Table Customization", "Columns and sorting for stats table")) {
     cy += 20;
     drawSectionLabel(cx, cy, "Table Customization", alpha);
     cy += 30;
 
     {
-    float totalW = g_w - 240.0f;
-    float leftW  = 195.0f;
-    float pGap   = 16.0f;
-    float rightW = totalW - leftW - pGap;
-    float leftX  = cx;
-    float rightX = cx + leftW + pGap;
-    float paneY  = cy;
+    const float totalW = g_w - 240.0f;
+    const float leftW  = 200.0f;
+    const float pGap   = 12.0f;
+    const float rightW = totalW - leftW - pGap;
+    const float leftX  = cx;
+    const float rightX = cx + leftW + pGap;
+    const float paneY  = cy;
 
-    float cPad   = 12.0f;
-    float idH    = 28.0f;   // inner dropdown height
-    float cardH  = 62.0f;
-    float cGap   = 10.0f;
-    float leftH  = 3 * cardH + 2 * cGap;
+    const float pad    = 14.0f;
+    const float fieldStep = 58.0f;
+    const float ddH    = 28.0f;
+    const float leftH  = pad + 2 * fieldStep + 16.0f + ddH + pad;
 
     struct ColToggle {
       std::string name;
@@ -409,192 +551,155 @@ void renderVisuals(TabCtx &ctx) {
                   [](bool b) { Config::setProShowHp(b); }}};
     }
 
-    float pPadX  = 10.0f;
-    float pGapX  = 6.0f;
-    float pGapY  = 6.0f;
-    float pillW  = (rightW - 2 * pPadX - pGapX) / 2;
-    float pillH  = 28.0f;
-    int   pRows  = ((int)toggles.size() + 1) / 2;
-    float pillY0 = paneY + 40.0f;
-    float rightH = 40.0f + pRows * (pillH + pGapY) + 8.0f;
-    float maxH   = (leftH > rightH) ? leftH : rightH;
+    const float headH  = 46.0f;
+    const float pGapX  = 8.0f;
+    const float pGapY  = 8.0f;
+    const float pillW  = (rightW - 2 * pad - pGapX) / 2;
+    const float pillH  = 30.0f;
+    const int   pRows  = ((int)toggles.size() + 1) / 2;
+    const float rightH = headH + pRows * pillH + (pRows - 1) * pGapY + pad;
+    const float maxH   = (leftH > rightH) ? leftH : rightH;
 
-    float totalLeftH = 3 * cardH + 2 * cGap;
-    drawThemeCard(leftX, paneY, leftW, totalLeftH, false, alpha);
+    glDisable(GL_TEXTURE_2D);
+    drawThemeCard(leftX, paneY, leftW, maxH, false, alpha);
+    glEnable(GL_TEXTURE_2D);
+
+    const float ddX = leftX + pad;
+    const float ddW = leftW - 2 * pad;
+    s_dropdownBtnX = ddX;
+    s_dropdownBtnW = ddW;
+
+    auto field = [&](int idx, const char *label, const char *value, bool &open,
+                     float &btnYOut) {
+      float fy = paneY + pad + idx * fieldStep;
+      drawSearchText(ddX, textY(fy, 12.0f, 0.33f), label,
+                           applyAlpha(ClickGUITheme::textMuted(), alpha), 0.33f);
+      float by = fy + 16.0f;
+      btnYOut = by;
+      bool hov = isHovered(mx, my, ddX, by, ddW, ddH);
+      drawDropdownButton(ddX, by, ddW, ddH, value, hov, open, alpha);
+      if (clickEvent && hov) {
+        bool wasOpen = open;
+        s_isSortColumnDropdownOpen = false;
+        s_isSortOrderDropdownOpen = false;
+        s_isTabDisplayDropdownOpen = false;
+        open = !wasOpen;
+      }
+    };
+
+    std::string curSort = Config::getSortMode();
+    field(0, "SORT COLUMN", curSort.c_str(), s_isSortColumnDropdownOpen,
+          s_sortColumnBtnY);
+    field(1, "SORT ORDER",
+          Config::isTabSortDescending() ? "Descending" : "Ascending",
+          s_isSortOrderDropdownOpen, s_sortOrderBtnY);
+    std::string curDisp = Config::getTabDisplayMode();
+    field(2, "TAB DISPLAY", curDisp.c_str(), s_isTabDisplayDropdownOpen,
+          s_tabDisplayBtnY);
+
+    glDisable(GL_TEXTURE_2D);
+    drawThemeCard(rightX, paneY, rightW, maxH, false, alpha);
+    glEnable(GL_TEXTURE_2D);
+
+    drawTextV(rightX + pad, paneY + 2.0f, headH - 4.0f, "Visible Columns",
+              applyAlpha(ClickGUITheme::textPrimary(), alpha), 0.44f);
 
     {
-      float cY = paneY;
-      g_guiFont.drawString(leftX + cPad, cY + 8, "SORT COLUMN",
-                           applyAlpha(0xFF9AA0B0, alpha), 0.35f);
-      float dX = leftX + cPad, dY = cY + 28, dW = leftW - 2 * cPad;
-      s_sortColumnBtnY = dY;
-      s_dropdownBtnX = dX;
-      s_dropdownBtnW = dW;
-      bool hD = isHovered(mx, my, dX, dY, dW, idH);
-      drawThemeCard(dX, dY, dW, idH, hD, alpha);
-      std::string curSort = Config::getSortMode();
-      g_guiFont.drawString(dX + 10, dY + 7, curSort.c_str(),
-                           applyAlpha(0xFFFFFFFF, alpha), 0.4f);
-      drawChevron(dX + dW - 12, dY + idH * 0.5f, 3.5f,
-                  s_isSortColumnDropdownOpen, 0xFFA0A0A5, alpha);
-      if (clickEvent && hD) {
-        s_isSortColumnDropdownOpen = !s_isSortColumnDropdownOpen;
-        if (s_isSortColumnDropdownOpen) {
-          s_isSortOrderDropdownOpen = false;
-          s_isTabDisplayDropdownOpen = false;
-        }
-      }
+      const char *segLabels[] = {"Overlay", "Tab List"};
+      const float segW = 150.0f, segH = 24.0f;
+      const float segX = rightX + rightW - pad - segW;
+      const float segY = paneY + (headH - segH) * 0.5f;
+      int hit = drawSegmented(segX, segY, segW, segH, segLabels, 2,
+                              s_columnTargetMode, mx, my, clickEvent, alpha);
+      if (hit >= 0)
+        s_columnTargetMode = hit;
     }
 
-    {
-      float cY = paneY + cardH + cGap;
-      g_guiFont.drawString(leftX + cPad, cY + 8, "SORT ORDER",
-                           applyAlpha(0xFF9AA0B0, alpha), 0.35f);
-      float dX = leftX + cPad, dY = cY + 28, dW = leftW - 2 * cPad;
-      s_sortOrderBtnY = dY;
-      bool hD = isHovered(mx, my, dX, dY, dW, idH);
-      drawThemeCard(dX, dY, dW, idH, hD, alpha);
-      bool isDesc = Config::isTabSortDescending();
-      const char *curOrd = isDesc ? "Descending" : "Ascending";
-      g_guiFont.drawString(dX + 10, dY + 7, curOrd,
-                           applyAlpha(0xFFFFFFFF, alpha), 0.4f);
-      drawChevron(dX + dW - 12, dY + idH * 0.5f, 3.5f,
-                  s_isSortOrderDropdownOpen, 0xFFA0A0A5, alpha);
-      if (clickEvent && hD) {
-        s_isSortOrderDropdownOpen = !s_isSortOrderDropdownOpen;
-        if (s_isSortOrderDropdownOpen) {
-          s_isSortColumnDropdownOpen = false;
-          s_isTabDisplayDropdownOpen = false;
-        }
+    const DWORD acc = ClickGUITheme::accent();
+    for (size_t i = 0; i < toggles.size(); ++i) {
+      int col = (int)(i % 2);
+      int row = (int)(i / 2);
+      float px = rightX + pad + col * (pillW + pGapX);
+      float py = paneY + headH + row * (pillH + pGapY);
+      bool hov = isHovered(mx, my, px, py, pillW, pillH);
+      bool on  = toggles[i].enabled;
+      const float pr = 7.0f;
+
+      glDisable(GL_TEXTURE_2D);
+      if (on) {
+        RenderUtils::drawRoundedRect(px, py, pillW, pillH, pr, acc,
+                                     (hov ? 0.16f : 0.11f) * alpha);
+        RenderUtils::drawRoundedOutline(px, py, pillW, pillH, pr, 1.0f, acc,
+                                        (hov ? 0.55f : 0.38f) * alpha);
+        RenderUtils::drawCircle(px + pillW - 15.0f, py + pillH * 0.5f, 3.0f,
+                                acc, alpha);
+      } else {
+        DWORD f = hov ? ClickGUITheme::surface2() : ClickGUITheme::surface1();
+        RenderUtils::drawRoundedRect(px, py, pillW, pillH, pr, f,
+                                     (((f >> 24) & 0xFF) / 255.0f) * alpha);
+        DWORD b = hov ? ClickGUITheme::hairlineStrong()
+                      : ClickGUITheme::hairline();
+        RenderUtils::drawRoundedOutline(px, py, pillW, pillH, pr, 1.0f, b,
+                                        (((b >> 24) & 0xFF) / 255.0f) * alpha);
+        RenderUtils::drawCircle(px + pillW - 15.0f, py + pillH * 0.5f, 3.0f,
+                                0xFF4A4F5A, alpha);
       }
-    }
+      glEnable(GL_TEXTURE_2D);
 
-    {
-      float cY = paneY + 2 * (cardH + cGap);
-      g_guiFont.drawString(leftX + cPad, cY + 8, "TAB DISPLAY",
-                           applyAlpha(0xFF9AA0B0, alpha), 0.35f);
-      float dX = leftX + cPad, dY = cY + 28, dW = leftW - 2 * cPad;
-      s_tabDisplayBtnY = dY;
-      bool hD = isHovered(mx, my, dX, dY, dW, idH);
-      drawThemeCard(dX, dY, dW, idH, hD, alpha);
-      std::string curDisp = Config::getTabDisplayMode();
-      g_guiFont.drawString(dX + 10, dY + 7, curDisp.c_str(),
-                           applyAlpha(0xFFFFFFFF, alpha), 0.4f);
-      drawChevron(dX + dW - 12, dY + idH * 0.5f, 3.5f,
-                  s_isTabDisplayDropdownOpen, 0xFFA0A0A5, alpha);
-      if (clickEvent && hD) {
-        s_isTabDisplayDropdownOpen = !s_isTabDisplayDropdownOpen;
-        if (s_isTabDisplayDropdownOpen) {
-          s_isSortColumnDropdownOpen = false;
-          s_isSortOrderDropdownOpen = false;
-        }
-      }
-    }
-
-    {
-      drawThemeCard(rightX, paneY, rightW, maxH, false, alpha);
-
-      g_guiFont.drawString(rightX + 14, paneY + 12, "Visible Columns",
-                           applyAlpha(0xFFFFFFFF, alpha), 0.46f);
-
-      float segW  = 128.0f;
-      float segH  = 22.0f;
-      float segX  = rightX + rightW - segW - 14;
-      float segY  = paneY + 10;
-      float segBW = segW / 2.0f;
-
-
-      bool hovOvr = isHovered(mx, my, segX, segY, segBW, segH);
-      bool hovTab = isHovered(mx, my, segX + segBW, segY, segBW, segH);
-
-      drawThemeButton(segX, segY, segBW, segH, hovOvr, s_columnTargetMode == 0, alpha);
-      drawThemeButton(segX + segBW, segY, segBW, segH, hovTab, s_columnTargetMode == 1, alpha);
-
-      g_guiFont.drawString(
-          segX + 10, segY + 5, "Overlay",
-          applyAlpha(s_columnTargetMode == 0 ? 0xFFFFFFFF : 0xFF9AA0B0, alpha),
-          0.35f);
-      g_guiFont.drawString(
-          segX + segBW + 6, segY + 5, "Tab List",
-          applyAlpha(s_columnTargetMode == 1 ? 0xFFFFFFFF : 0xFF9AA0B0, alpha),
-          0.35f);
-
-      if (clickEvent && hovOvr && s_columnTargetMode != 0)
-        s_columnTargetMode = 0;
-      if (clickEvent && hovTab && s_columnTargetMode != 1)
-        s_columnTargetMode = 1;
-
-      for (size_t i = 0; i < toggles.size(); ++i) {
-        int col = (int)(i % 2);
-        int row = (int)(i / 2);
-        float px = rightX + pPadX + col * (pillW + pGapX);
-        float py = pillY0 + row * (pillH + pGapY);
-        bool hov = isHovered(mx, my, px, py, pillW, pillH);
-        bool on  = toggles[i].enabled;
-
-        drawThemeButton(px, py, pillW, pillH, hov, on, alpha);
-
-        float dcx = px + pillW - 14;
-        float dcy = py + pillH * 0.5f;
-        glDisable(GL_TEXTURE_2D);
-        if (on) {
-          RenderUtils::drawCircle(dcx, dcy, 4.5f, ClickGUITheme::accent(),
-                                  0.25f * alpha);
-          RenderUtils::drawCircle(dcx, dcy, 3.0f, ClickGUITheme::accent(), alpha);
-        } else {
-          RenderUtils::drawCircle(dcx, dcy, 3.0f, 0xFF646A78,
-                                  0.6f * alpha);
-        }
-        glEnable(GL_TEXTURE_2D);
-
-        g_guiFont.drawString(px + 10, py + pillH * 0.5f - 5,
-                             toggles[i].name.c_str(),
-                             applyAlpha(on ? 0xFFFFFFFF : 0xFF9AA0B0,
-                                        alpha),
-                             0.4f);
-        if (clickEvent && hov)
-          toggles[i].setter(!toggles[i].enabled);
-      }
+      drawTextV(px + 12.0f, py, pillH, toggles[i].name,
+                applyAlpha(on ? ClickGUITheme::textPrimary()
+                              : (hov ? 0xFFC8CBD2 : ClickGUITheme::textMuted()),
+                           alpha),
+                0.40f);
+      if (clickEvent && hov)
+        toggles[i].setter(!toggles[i].enabled);
     }
 
     cy = paneY + maxH + 20;
-
-    cy = paneY + maxH + 20;
   }
   }
+}
 
-  if (s_moduleSearch.empty()) {
-    g_guiFont.drawString(cx, cy, "Tab List & Chat Features",
-                         applyAlpha(0xFFFFFFFF, alpha));
-    cy += 35;
-  }
+static void visualsCardTabListOverlay(TabCtx &ctx) {
 
+  using namespace ClickGUIState;
+  const float mainX = ctx.mainX;
+  const float cx    = ctx.cx;
+  float      &cy    = ctx.cy;
+  const float mx    = ctx.mx;
+  const float my    = ctx.my;
+  const bool  lClick = ctx.lClick;
+  const bool  clickEvent =
+      ctx.clickEvent &&
+      !(s_ddMenuOpen &&
+        isHovered(ctx.mx, ctx.my, s_ddMenuX, s_ddMenuY, s_ddMenuW, s_ddMenuH));
+  const float alpha = ctx.alpha;
   if (shouldShowInSearch("Tab List Overlay", "Show stats next to names in player TAB list BetterTab")) {
     bool hTab = isHovered(mx, my, mainX + 190, cy - 10, g_w - 210, 85);
     glDisable(GL_TEXTURE_2D);
     drawThemeCard(mainX + 190, cy - 10, g_w - 210, 85, hTab, alpha);
     glEnable(GL_TEXTURE_2D);
 
-    g_guiFont.drawString(cx, cy, "Tab List Overlay",
-                         applyAlpha(0xFFFFFFFF, alpha));
-    g_guiFont.drawString(cx, cy + 18,
+    drawSearchText(cx, cardTitleY(cy - 10), "Tab List Overlay",
+                         applyAlpha(0xFFFFFFFF, alpha), kCardTitleScale);
+    drawSearchText(cx, cardDescY(cy - 10),
                          "Show stats next to names in player TAB list",
-                         applyAlpha(0xFFA0A0A5, alpha), 0.45f);
+                         applyAlpha(0xFFA0A0A5, alpha), kCardDescScale);
 
     bool tabEnabled = Config::isTabEnabled();
     glDisable(GL_TEXTURE_2D);
     float tabSwX = mainX + g_w - 65;
-    drawSwitch(30, tabSwX, cy + 5, tabEnabled, hTab && (my < cy + 30), alpha);
+    drawSwitch(30, tabSwX, cardSwitchY(cy - 10), tabEnabled, hTab && (my < cy + 30), alpha);
     glEnable(GL_TEXTURE_2D);
 
     bool hPro = hTab && (my >= cy + 30);
     bool proEnabled = Config::isBetterTabModeEnabled();
     float proAlpha = alpha * (tabEnabled ? 1.0f : 0.4f);
 
-    g_guiFont.drawString(cx + 10, cy + 45, "BetterTab",
-                         applyAlpha(0xFFFFFFFF, proAlpha), 0.42f);
+    drawTextV(cx, cy + 42, 26, "BetterTab",
+              applyAlpha(0xFFFFFFFF, proAlpha), 0.42f);
     glDisable(GL_TEXTURE_2D);
-    drawSwitch(33, tabSwX, cy + 42, proEnabled, hPro && tabEnabled, proAlpha);
+    drawSwitch(33, tabSwX, cy + 46, proEnabled, hPro && tabEnabled, proAlpha);
     glEnable(GL_TEXTURE_2D);
 
     bool customizeClicked = false;
@@ -602,19 +707,15 @@ void renderVisuals(TabCtx &ctx) {
         float btnW = 92.0f;
         float btnH = 26.0f;
         float btnX = tabSwX - btnW - 10.0f;
-        float btnY = cy + 36.0f;
-        
+        float btnY = cy + 42.0f;
+
         bool hCustomizeBtn = isHovered(mx, my, btnX, btnY, btnW, btnH);
         glDisable(GL_TEXTURE_2D);
-        uint32_t btnBg = hCustomizeBtn ? ClickGUITheme::accent() : 0xFF2A2A35;
-        float btnAlpha = alpha * (hCustomizeBtn ? 0.95f : 0.75f);
-        RenderUtils::drawRoundedRect(btnX, btnY, btnW, btnH, 6.0f, btnBg, btnAlpha);
+        drawThemeButton(btnX, btnY, btnW, btnH, hCustomizeBtn, false, alpha);
         glEnable(GL_TEXTURE_2D);
-        float tw = g_guiFont.getStringWidth("Customize") * (0.45f / 0.5f);
-        float tx = btnX + (btnW - tw) * 0.5f;
-        float ty = btnY + (btnH - 10.0f) * 0.5f;
-        g_guiFont.drawString(tx, ty, "Customize",
-                             applyAlpha(0xFFFFFFFF, alpha), 0.45f);
+        drawTextC(btnX, btnY, btnW, btnH, "Customize",
+                  applyAlpha(hCustomizeBtn ? 0xFFFFFFFF : 0xFFC8CBD2, alpha),
+                  0.40f);
         
         if (clickEvent && hCustomizeBtn) {
             BetterTab::setResizeMode(true);
@@ -642,6 +743,40 @@ void renderVisuals(TabCtx &ctx) {
     
     cy += 95;
   }
+}
+
+void renderVisuals(TabCtx &ctx) {
+
+  using namespace ClickGUIState;
+  const float mainX = ctx.mainX;
+  const float cx    = ctx.cx;
+  float      &cy    = ctx.cy;
+  const float mx    = ctx.mx;
+  const float my    = ctx.my;
+  const bool  lClick = ctx.lClick;
+  const bool  clickEvent =
+      ctx.clickEvent &&
+      !(s_ddMenuOpen &&
+        isHovered(ctx.mx, ctx.my, s_ddMenuX, s_ddMenuY, s_ddMenuW, s_ddMenuH));
+  const float alpha = ctx.alpha;
+
+  if (s_moduleSearch.empty()) {
+    drawSectionLabel(cx, cy, "Overlays", alpha);
+    cy += 40;
+  }
+
+  visualsCardStatsOverlay(ctx);
+  visualsCardMotionBlur(ctx);
+  visualsCardNameTags(ctx);
+
+  visualsCardTableCustomization(ctx);
+
+  if (s_moduleSearch.empty()) {
+    drawSectionLabel(cx, cy, "Tab List & Chat Features", alpha);
+    cy += 40;
+  }
+
+  visualsCardTabListOverlay(ctx);
 
     if (shouldShowInSearch("Pre-Game Chat Stats", "Auto-fetch stats when players speak in pre-game lobby")) {
       bool hChatStats = isHovered(mx, my, mainX + 190, cy - 10, g_w - 210, 62);
@@ -650,16 +785,16 @@ void renderVisuals(TabCtx &ctx) {
       glEnable(GL_TEXTURE_2D);
 
       glEnable(GL_TEXTURE_2D);
-      g_guiFont.drawString(cx, cy, "Pre-Game Chat Stats",
-                           applyAlpha(0xFFFFFFFF, alpha * s_contentAlpha));
-      g_guiFont.drawString(
-          cx, cy + 18, "Auto-fetch stats when players speak in pre-game lobby",
-          applyAlpha(0xFFA0A0A5, alpha * s_contentAlpha), 0.45f);
+      drawSearchText(cx, cardTitleY(cy - 10), "Pre-Game Chat Stats",
+                           applyAlpha(0xFFFFFFFF, alpha * s_contentAlpha), kCardTitleScale);
+      drawSearchText(
+          cx, cardDescY(cy - 10), "Auto-fetch stats when players speak in pre-game lobby",
+          applyAlpha(0xFFA0A0A5, alpha * s_contentAlpha), kCardDescScale);
 
       bool chatStatsEnabled = Config::isPreGameChatStatsEnabled();
       glDisable(GL_TEXTURE_2D);
       float csSwX = mainX + g_w - 65;
-      drawSwitch(31, csSwX, cy + 5, chatStatsEnabled, hChatStats, alpha);
+      drawSwitch(31, csSwX, cardSwitchY(cy - 10), chatStatsEnabled, hChatStats, alpha);
       glEnable(GL_TEXTURE_2D);
 
       if (clickEvent && hChatStats) {
@@ -681,16 +816,16 @@ void renderVisuals(TabCtx &ctx) {
       glEnable(GL_TEXTURE_2D);
 
       glEnable(GL_TEXTURE_2D);
-      g_guiFont.drawString(cx, cy, "Lobby Mention Stats",
-                           applyAlpha(0xFFFFFFFF, alpha * s_contentAlpha));
-      g_guiFont.drawString(
-          cx, cy + 18, "Auto-fetch stats when your name is mentioned in lobby",
-          applyAlpha(0xFFA0A0A5, alpha * s_contentAlpha), 0.45f);
+      drawSearchText(cx, cardTitleY(cy - 10), "Lobby Mention Stats",
+                           applyAlpha(0xFFFFFFFF, alpha * s_contentAlpha), kCardTitleScale);
+      drawSearchText(
+          cx, cardDescY(cy - 10), "Auto-fetch stats when your name is mentioned in lobby",
+          applyAlpha(0xFFA0A0A5, alpha * s_contentAlpha), kCardDescScale);
 
       bool lobbyMentionEnabled = Config::isLobbyMentionStatsEnabled();
       glDisable(GL_TEXTURE_2D);
       float lmSwX = mainX + g_w - 65;
-      drawSwitch(101, lmSwX, cy + 5, lobbyMentionEnabled, hLobbyMention, alpha);
+      drawSwitch(101, lmSwX, cardSwitchY(cy - 10), lobbyMentionEnabled, hLobbyMention, alpha);
       glEnable(GL_TEXTURE_2D);
 
       if (clickEvent && hLobbyMention) {
@@ -709,34 +844,34 @@ void renderVisuals(TabCtx &ctx) {
       bool hovAnyStyle = false;
       float tempStyleX = cx + 80;
       for (int i = 0; i < 2; ++i) {
-        if (isHovered(mx, my, tempStyleX, cy + 67, 85, 25))
+        if (isHovered(mx, my, tempStyleX, cardRowY(cy - 10, 1), 85, 25))
           hovAnyStyle = true;
         tempStyleX += 90;
       }
 
-      bool hInGameChat = isHovered(mx, my, mainX + 190, cy - 10, g_w - 210, 112);
+      bool hInGameChat = isHovered(mx, my, mainX + 190, cy - 10, g_w - 210, cardHeightForRows(2, 25));
       bool hovAnyStat = false;
       float tempStatX = cx + 80;
       for (int i = 0; i < 5; ++i) {
-        if (isHovered(mx, my, tempStatX, cy + 37, 50, 25))
+        if (isHovered(mx, my, tempStatX, cardRowY(cy - 10, 0), 50, 25))
           hovAnyStat = true;
         tempStatX += 55;
       }
 
       glDisable(GL_TEXTURE_2D);
-      drawThemeCard(mainX + 190, cy - 10, g_w - 210, 112, hInGameChat, alpha);
+      drawThemeCard(mainX + 190, cy - 10, g_w - 210, cardHeightForRows(2, 25), hInGameChat, alpha);
       glEnable(GL_TEXTURE_2D);
 
-      g_guiFont.drawString(cx, cy, "In-Game Chat Stats",
-                           applyAlpha(0xFFFFFFFF, alpha * s_contentAlpha));
-      g_guiFont.drawString(
-          cx, cy + 18, "Inject player stats into chat messages",
-          applyAlpha(0xFFA0A0A5, alpha * s_contentAlpha), 0.45f);
+      drawSearchText(cx, cardTitleY(cy - 10), "In-Game Chat Stats",
+                           applyAlpha(0xFFFFFFFF, alpha * s_contentAlpha), kCardTitleScale);
+      drawSearchText(
+          cx, cardDescY(cy - 10), "Inject player stats into chat messages",
+          applyAlpha(0xFFA0A0A5, alpha * s_contentAlpha), kCardDescScale);
 
       bool inGameChatStatsEnabled = Config::isChatStatsEnabled();
       glDisable(GL_TEXTURE_2D);
       float igSwX = mainX + g_w - 65;
-      drawSwitch(38, igSwX, cy + 5, inGameChatStatsEnabled,
+      drawSwitch(38, igSwX, cardSwitchY(cy - 10), inGameChatStatsEnabled,
                  hInGameChat && !hovAnyStat && !hovAnyStyle, alpha);
       glEnable(GL_TEXTURE_2D);
 
@@ -749,8 +884,8 @@ void renderVisuals(TabCtx &ctx) {
                            : NotificationType::Warning);
       }
 
-      g_guiFont.drawString(cx, cy + 43, "Stat Type:",
-                           applyAlpha(0xFFA0A0A5, alpha * s_contentAlpha), 0.38f);
+      drawTextV(cx, cardRowY(cy - 10, 0), 25, "Stat Type",
+                applyAlpha(kFieldLabelColor, alpha * s_contentAlpha), kFieldLabelScale);
 
       float stStatX = cx + 80;
       const char *statLabels[] = {"FKDR", "WLR", "Finals", "Wins", "BBLR"};
@@ -758,23 +893,22 @@ void renderVisuals(TabCtx &ctx) {
       std::string curStatFmt = Config::getChatStatsFormat();
 
       for (int i = 0; i < 5; ++i) {
-        bool hov = isHovered(mx, my, stStatX, cy + 37, 50, 25);
+        bool hov = isHovered(mx, my, stStatX, cardRowY(cy - 10, 0), 50, 25);
         bool sel = (curStatFmt == statKeys[i]);
         glDisable(GL_TEXTURE_2D);
-        drawThemeButton(stStatX, cy + 37, 50, 25, hov, sel, alpha * s_contentAlpha);
+        drawThemeButton(stStatX, cardRowY(cy - 10, 0), 50, 25, hov, sel, alpha * s_contentAlpha);
         glEnable(GL_TEXTURE_2D);
-        g_guiFont.drawString(
-            stStatX + 6, cy + 44, statLabels[i],
-            applyAlpha(sel ? 0xFFFFFFFF : 0xFF808085, alpha * s_contentAlpha),
-            0.38f);
+        drawTextC(stStatX, cardRowY(cy - 10, 0), 50, 25, statLabels[i],
+                  applyAlpha(sel ? 0xFFFFFFFF : 0xFF808085, alpha * s_contentAlpha),
+                  0.38f);
         if (clickEvent && hov) {
           Config::setChatStatsFormat(statKeys[i]);
         }
         stStatX += 55;
       }
 
-      g_guiFont.drawString(cx, cy + 73, "Format:",
-                           applyAlpha(0xFFA0A0A5, alpha * s_contentAlpha), 0.38f);
+      drawTextV(cx, cardRowY(cy - 10, 1), 25, "Format",
+                applyAlpha(kFieldLabelColor, alpha * s_contentAlpha), kFieldLabelScale);
 
       float stStyleX = cx + 80;
       const char *styleLabels[] = {"Compact", "Detailed"};
@@ -782,50 +916,49 @@ void renderVisuals(TabCtx &ctx) {
       std::string curStyleFmt = Config::getChatStatsStyle();
 
       for (int i = 0; i < 2; ++i) {
-        bool hov = isHovered(mx, my, stStyleX, cy + 67, 85, 25);
+        bool hov = isHovered(mx, my, stStyleX, cardRowY(cy - 10, 1), 85, 25);
         bool sel = (curStyleFmt == styleKeys[i]);
         glDisable(GL_TEXTURE_2D);
-        drawThemeButton(stStyleX, cy + 67, 85, 25, hov, sel, alpha * s_contentAlpha);
+        drawThemeButton(stStyleX, cardRowY(cy - 10, 1), 85, 25, hov, sel, alpha * s_contentAlpha);
         glEnable(GL_TEXTURE_2D);
-        g_guiFont.drawString(
-            stStyleX + 10, cy + 74, styleLabels[i],
-            applyAlpha(sel ? 0xFFFFFFFF : 0xFF808085, alpha * s_contentAlpha),
-            0.38f);
+        drawTextC(stStyleX, cardRowY(cy - 10, 1), 85, 25, styleLabels[i],
+                  applyAlpha(sel ? 0xFFFFFFFF : 0xFF808085, alpha * s_contentAlpha),
+                  0.38f);
         if (clickEvent && hov) {
           Config::setChatStatsStyle(styleKeys[i]);
         }
         stStyleX += 90;
       }
 
-      cy += 122;
+      cy += cardHeightForRows(2, 25) + kCardGap;
     }
 
     if (shouldShowInSearch("Team Stats Report", "Auto-report team averages to chat")) {
-      bool hReport = isHovered(mx, my, mainX + 190, cy - 10, g_w - 210, 82);
+      bool hReport = isHovered(mx, my, mainX + 190, cy - 10, g_w - 210, cardHeightForRows(1, 25));
 
       bool hovAnyChannel = false;
       float tempChX = cx + 80;
       for (int i = 0; i < 3; ++i) {
-        if (isHovered(mx, my, tempChX, cy + 37, 55, 25))
+        if (isHovered(mx, my, tempChX, cardRowY(cy - 10, 0), 55, 25))
           hovAnyChannel = true;
         tempChX += 62;
       }
 
       glDisable(GL_TEXTURE_2D);
-      drawThemeCard(mainX + 190, cy - 10, g_w - 210, 82, hReport, alpha);
+      drawThemeCard(mainX + 190, cy - 10, g_w - 210, cardHeightForRows(1, 25), hReport, alpha);
       glEnable(GL_TEXTURE_2D);
 
       glEnable(GL_TEXTURE_2D);
-      g_guiFont.drawString(cx, cy, "Team Stats Report",
-                           applyAlpha(0xFFFFFFFF, alpha * s_contentAlpha));
-      g_guiFont.drawString(
-          cx, cy + 18, "Auto-report team averages to chat",
-          applyAlpha(0xFFA0A0A5, alpha * s_contentAlpha), 0.45f);
+      drawSearchText(cx, cardTitleY(cy - 10), "Team Stats Report",
+                           applyAlpha(0xFFFFFFFF, alpha * s_contentAlpha), kCardTitleScale);
+      drawSearchText(
+          cx, cardDescY(cy - 10), "Auto-report team averages to chat",
+          applyAlpha(0xFFA0A0A5, alpha * s_contentAlpha), kCardDescScale);
 
       bool reportEnabled = Config::isTeamReportEnabled();
       glDisable(GL_TEXTURE_2D);
       float repSwX = mainX + g_w - 65;
-      drawSwitch(32, repSwX, cy + 5, reportEnabled, hReport && !hovAnyChannel,
+      drawSwitch(32, repSwX, cardSwitchY(cy - 10), reportEnabled, hReport && !hovAnyChannel,
                  alpha);
       glEnable(GL_TEXTURE_2D);
 
@@ -839,23 +972,21 @@ void renderVisuals(TabCtx &ctx) {
       }
 
       glEnable(GL_TEXTURE_2D);
-      g_guiFont.drawString(
-          cx, cy + 42,
-          "Channel:", applyAlpha(0xFFA0A0A5, alpha * s_contentAlpha), 0.45f);
+      drawTextV(cx, cardRowY(cy - 10, 0), 25, "Channel",
+                applyAlpha(kFieldLabelColor, alpha * s_contentAlpha), kFieldLabelScale);
 
       const char *channels[] = {"/pc", "/ac", "/shout"};
       std::string curChannel = Config::getTeamReportChannel();
       float chX = cx + 80;
       for (int i = 0; i < 3; ++i) {
-        bool hov = isHovered(mx, my, chX, cy + 37, 55, 25);
+        bool hov = isHovered(mx, my, chX, cardRowY(cy - 10, 0), 55, 25);
         bool sel = (curChannel == channels[i]);
         glDisable(GL_TEXTURE_2D);
-        drawThemeButton(chX, cy + 37, 55, 25, hov, sel, alpha * s_contentAlpha);
+        drawThemeButton(chX, cardRowY(cy - 10, 0), 55, 25, hov, sel, alpha * s_contentAlpha);
         glEnable(GL_TEXTURE_2D);
-        g_guiFont.drawString(
-            chX + 8, cy + 44, channels[i],
-            applyAlpha(sel ? 0xFFFFFFFF : 0xFF808085, alpha * s_contentAlpha),
-            0.4f);
+        drawTextC(chX, cardRowY(cy - 10, 0), 55, 25, channels[i],
+                  applyAlpha(sel ? 0xFFFFFFFF : 0xFF808085, alpha * s_contentAlpha),
+                  0.40f);
         if (clickEvent && hov) {
           Config::setTeamReportChannel(channels[i]);
           NotificationManager::getInstance()->add(
@@ -864,133 +995,82 @@ void renderVisuals(TabCtx &ctx) {
         }
         chX += 62;
       }
-      cy += 92;
+      cy += cardHeightForRows(1, 25) + kCardGap;
     }
-  cy += 20;
+  if (s_moduleSearch.empty()) cy += 20;
 
   {
-    float idH = 28.0f;
-    float mX = (s_dropdownBtnX > 0.0f) ? s_dropdownBtnX : (cx + 12.0f);
-    float mW = (s_dropdownBtnW > 0.0f) ? s_dropdownBtnW : (195.0f - 24.0f);
+    const float mX = (s_dropdownBtnX > 0.0f) ? s_dropdownBtnX : (cx + 14.0f);
+    const float mW = (s_dropdownBtnW > 0.0f) ? s_dropdownBtnW : 172.0f;
+    const float btnH = 28.0f;
+    const bool rawClick = ctx.clickEvent;
 
-    s_sortColumnDropdownAnim +=
-        (s_isSortColumnDropdownOpen ? 1.0f - s_sortColumnDropdownAnim
-                                    : 0.0f - s_sortColumnDropdownAnim) *
-        0.15f;
-    if (s_sortColumnDropdownAnim > 0.01f) {
-      const char *sM[] = {"Team", "Star", "FK", "FKDR",
-                          "Wins", "WLR",  "WS"};
+    animTo(s_sortColumnDropdownAnim, s_isSortColumnDropdownOpen ? 1.0f : 0.0f, 18.0f);
+    animTo(s_sortOrderDropdownAnim, s_isSortOrderDropdownOpen ? 1.0f : 0.0f, 18.0f);
+    animTo(s_tabDisplayDropdownAnim, s_isTabDisplayDropdownOpen ? 1.0f : 0.0f, 18.0f);
+
+    s_ddMenuOpen = false;
+    auto menu = [&](float btnY, const char *const *items, int count, int sel,
+                    float anim, bool &open) -> int {
+      if (anim <= 0.01f)
+        return -1;
+      float menuY = btnY + btnH;
+      float menuH = 4.0f + 8.0f + 26.0f * count;
+      if (open) {
+        s_ddMenuOpen = true;
+        s_ddMenuX = mX;
+        s_ddMenuY = menuY;
+        s_ddMenuW = mW;
+        s_ddMenuH = menuH;
+      }
+      int hit = drawDropdownMenu(mX, menuY, mW, items, count, sel, mx, my,
+                                 rawClick, anim, alpha);
+      if (open && rawClick && hit < 0 &&
+          !isHovered(mx, my, mX, btnY, mW, btnH + menuH + 4.0f))
+        open = false;
+      if (hit >= 0)
+        open = false;
+      return hit;
+    };
+
+    {
+      const char *sM[] = {"Team", "Star", "FK", "FKDR", "Wins", "WLR", "WS"};
       std::string cs = Config::getSortMode();
-      float mY = s_sortColumnBtnY + idH + 2;
-      float mA = alpha * s_sortColumnDropdownAnim;
-      for (int i = 0; i < 7; ++i) {
-        float iY = mY + i * idH;
-        bool hI  = isHovered(mx, my, mX, iY, mW, idH);
-        bool sel = (cs == sM[i]);
-        if (ClickGUITheme::style() != ClickGUITheme::Style::LiquidGlass) {
-          glDisable(GL_TEXTURE_2D);
-          RenderUtils::drawRoundedRect(mX, iY, mW, idH, 6.0f, 0xFF0D0F13, mA);
-          glEnable(GL_TEXTURE_2D);
-        }
-        drawThemeCard(mX, iY, mW, idH, hI, mA);
-        if (sel) {
-          glDisable(GL_TEXTURE_2D);
-          RenderUtils::drawRoundedRect(mX, iY, mW, idH, 6.0f, ClickGUITheme::accent(),
-                                       0.08f * mA);
-          glEnable(GL_TEXTURE_2D);
-        }
-        g_guiFont.drawString(
-            mX + 10, iY + 7, sM[i],
-            applyAlpha(
-                sel ? ClickGUITheme::accent() : (hI ? 0xFFFFFFFF : 0xFF9AA0B0), mA),
-            0.4f);
-        if (clickEvent && hI && s_sortColumnDropdownAnim > 0.8f) {
-          Config::setSortMode(sM[i]);
-          s_isSortColumnDropdownOpen = false;
-          NotificationManager::getInstance()->add(
-              "Sort", "Sorting by " + std::string(sM[i]),
-              NotificationType::Info);
-        }
+      int sel = -1;
+      for (int i = 0; i < 7; ++i)
+        if (cs == sM[i]) sel = i;
+      int hit = menu(s_sortColumnBtnY, sM, 7, sel, s_sortColumnDropdownAnim,
+                     s_isSortColumnDropdownOpen);
+      if (hit >= 0) {
+        Config::setSortMode(sM[hit]);
+        NotificationManager::getInstance()->add(
+            "Sort", "Sorting by " + std::string(sM[hit]),
+            NotificationType::Info);
       }
     }
-
-    s_sortOrderDropdownAnim +=
-        (s_isSortOrderDropdownOpen ? 1.0f - s_sortOrderDropdownAnim
-                                   : 0.0f - s_sortOrderDropdownAnim) *
-        0.15f;
-    if (s_sortOrderDropdownAnim > 0.01f) {
+    {
       const char *oM[] = {"Ascending", "Descending"};
-      bool isD = Config::isTabSortDescending();
-      float mY = s_sortOrderBtnY + idH + 2;
-      float mA = alpha * s_sortOrderDropdownAnim;
-      for (int i = 0; i < 2; ++i) {
-        float iY = mY + i * idH;
-        bool hI  = isHovered(mx, my, mX, iY, mW, idH);
-        bool sel = (i == 1) == isD;
-        if (ClickGUITheme::style() != ClickGUITheme::Style::LiquidGlass) {
-          glDisable(GL_TEXTURE_2D);
-          RenderUtils::drawRoundedRect(mX, iY, mW, idH, 6.0f, 0xFF0D0F13, mA);
-          glEnable(GL_TEXTURE_2D);
-        }
-        drawThemeCard(mX, iY, mW, idH, hI, mA);
-        if (sel) {
-          glDisable(GL_TEXTURE_2D);
-          RenderUtils::drawRoundedRect(mX, iY, mW, idH, 6.0f, ClickGUITheme::accent(),
-                                       0.08f * mA);
-          glEnable(GL_TEXTURE_2D);
-        }
-        g_guiFont.drawString(
-            mX + 10, iY + 7, oM[i],
-            applyAlpha(
-                sel ? ClickGUITheme::accent() : (hI ? 0xFFFFFFFF : 0xFF9AA0B0), mA),
-            0.4f);
-        if (clickEvent && hI && s_sortOrderDropdownAnim > 0.8f) {
-          Config::setTabSortDescending(i == 1);
-          s_isSortOrderDropdownOpen = false;
-          NotificationManager::getInstance()->add(
-              "Sort", std::string("Order: ") + oM[i],
-              NotificationType::Info);
-        }
+      int sel = Config::isTabSortDescending() ? 1 : 0;
+      int hit = menu(s_sortOrderBtnY, oM, 2, sel, s_sortOrderDropdownAnim,
+                     s_isSortOrderDropdownOpen);
+      if (hit >= 0) {
+        Config::setTabSortDescending(hit == 1);
+        NotificationManager::getInstance()->add(
+            "Sort", std::string("Order: ") + oM[hit], NotificationType::Info);
       }
     }
-
-    s_tabDisplayDropdownAnim +=
-        (s_isTabDisplayDropdownOpen ? 1.0f - s_tabDisplayDropdownAnim
-                                    : 0.0f - s_tabDisplayDropdownAnim) *
-        0.15f;
-    if (s_tabDisplayDropdownAnim > 0.01f) {
+    {
       const char *dM[] = {"fk", "fkdr", "wins", "wlr", "ws"};
       std::string cd = Config::getTabDisplayMode();
-      float mY = s_tabDisplayBtnY + idH + 2;
-      float mA = alpha * s_tabDisplayDropdownAnim;
-      for (int i = 0; i < 5; ++i) {
-        float iY = mY + i * idH;
-        bool hI  = isHovered(mx, my, mX, iY, mW, idH);
-        bool sel = (cd == dM[i]);
-        if (ClickGUITheme::style() != ClickGUITheme::Style::LiquidGlass) {
-          glDisable(GL_TEXTURE_2D);
-          RenderUtils::drawRoundedRect(mX, iY, mW, idH, 6.0f, 0xFF0D0F13, mA);
-          glEnable(GL_TEXTURE_2D);
-        }
-        drawThemeCard(mX, iY, mW, idH, hI, mA);
-        if (sel) {
-          glDisable(GL_TEXTURE_2D);
-          RenderUtils::drawRoundedRect(mX, iY, mW, idH, 6.0f, ClickGUITheme::accent(),
-                                       0.08f * mA);
-          glEnable(GL_TEXTURE_2D);
-        }
-        g_guiFont.drawString(
-            mX + 10, iY + 7, dM[i],
-            applyAlpha(
-                sel ? ClickGUITheme::accent() : (hI ? 0xFFFFFFFF : 0xFF9AA0B0), mA),
-            0.4f);
-        if (clickEvent && hI && s_tabDisplayDropdownAnim > 0.8f) {
-          Config::setTabDisplayMode(dM[i]);
-          s_isTabDisplayDropdownOpen = false;
-          NotificationManager::getInstance()->add(
-              "Tab", "Display: " + std::string(dM[i]),
-              NotificationType::Info);
-        }
+      int sel = -1;
+      for (int i = 0; i < 5; ++i)
+        if (cd == dM[i]) sel = i;
+      int hit = menu(s_tabDisplayBtnY, dM, 5, sel, s_tabDisplayDropdownAnim,
+                     s_isTabDisplayDropdownOpen);
+      if (hit >= 0) {
+        Config::setTabDisplayMode(dM[hit]);
+        NotificationManager::getInstance()->add(
+            "Tab", "Display: " + std::string(dM[hit]), NotificationType::Info);
       }
     }
   }
@@ -998,6 +1078,41 @@ void renderVisuals(TabCtx &ctx) {
   if (s_moduleSearch.empty()) {
     renderCustomScripts(ctx, "Visuals");
   }
+}
+
+static void drawSettingsCard(TabCtx &ctx, const char *title, const char *desc, bool &val,
+                             int id, float &cy_ref) {
+  using namespace ClickGUIState;
+  const float mainX = ctx.mainX;
+  const float cx    = ctx.cx;
+  float      &cy    = ctx.cy;
+  const float mx    = ctx.mx;
+  const float my    = ctx.my;
+  const bool  lClick = ctx.lClick;
+  const bool  clickEvent =
+      ctx.clickEvent &&
+      !(s_ddMenuOpen &&
+        isHovered(ctx.mx, ctx.my, s_ddMenuX, s_ddMenuY, s_ddMenuW, s_ddMenuH));
+  const float alpha = ctx.alpha;
+  (void)cy;
+  if (!shouldShowInSearch(title, desc)) return;
+  bool hover = isHovered(mx, my, mainX + 190, cy_ref - 10, g_w - 210, 62);
+
+  glDisable(GL_TEXTURE_2D);
+  drawThemeCard(mainX + 190, cy_ref - 10, g_w - 210, 62, hover, alpha, val);
+  glEnable(GL_TEXTURE_2D);
+
+  drawSearchText(cx, cardTitleY(cy_ref - 10), title, applyAlpha(0xFFFFFFFF, alpha), kCardTitleScale);
+  drawSearchText(cx, cardDescY(cy_ref - 10), desc, applyAlpha(0xFFA0A0A5, alpha), kCardDescScale);
+
+  float swX = mainX + g_w - 65;
+  drawSwitch(id, swX, cardSwitchY(cy_ref - 10), val, hover, alpha);
+
+  if (clickEvent && hover) {
+    val = !val;
+  }
+  cy_ref += 72;
+  
 }
 
 } // namespace Tabs

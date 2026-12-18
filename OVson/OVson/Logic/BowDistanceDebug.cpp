@@ -28,17 +28,6 @@ static std::string getTimestamp() {
 }
 
 void init() {
-
-    }
-
-    FILE* f = nullptr;
-    fopen_s(&f, s_logFilePath.c_str(), "a");
-    if (f) {
-        std::string ts = getTimestamp();
-        fprintf(f, "\n=== [BowDistanceDebug Session Started at %s] ===\n", ts.c_str());
-        fclose(f);
-    }
-    s_inited = true;
 }
 
 const std::string& getLogFilePath() {

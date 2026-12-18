@@ -1,13 +1,14 @@
 #include "ClickGUI.h"
+#include "../Utils/ThreadTracker.h"
 #include "State.h"
 #include "ClickGUI_Bridge.h"
 #include "Helpers.h"
 #include "../Render/NotificationManager.h"
 #include "../Config/Config.h"
-#include "../Services/AbyssService.h"
-#include "../Services/PrismService.h"
+#include "../Services/KeylessStats.h"
 #include "../Services/Hypixel.h"
 #include "../Services/KhadowService.h"
+#include "../Utils/Json.h"
 #include "../Services/SeraphService.h"
 #include "../Services/UrchinService.h"
 #include "../Net/Http.h"
@@ -27,7 +28,8 @@ bool hasActiveNativeInput() {
   return s_typingSearch || s_typingModuleSearch || s_typingApiKey || s_typingAutoGG ||
          s_typingUrchinKey || s_typingSeraphKey ||
          s_typingAuroraApiKey || s_typingPrefix ||
-         s_typingMuteTagPlayer || s_typingNickRollTarget;
+         s_typingMuteTagPlayer || s_typingNickRollTarget ||
+         s_typingProfileName;
 }
 
 std::string *activeNativeInput(int &cap) {
@@ -63,12 +65,83 @@ std::string *activeNativeInput(int &cap) {
     cap = 16;
     return &s_nickRollTargetInput;
   }
+  if (s_typingProfileName) {
+    cap = 32;
+    return &s_profileNameInput;
+  }
   return nullptr;
+}
+
+bool isTypingAnywhere() { return isTypingNative() || ClickGUIBridge::isTyping(); }
+
+void clearActiveInput() {
+  if (ClickGUIHelpers::isEditorActive()) {
+    ClickGUIHelpers::clearEditorText();
+    return;
+  }
+  for (auto &mod : const_cast<std::vector<ClickGUIBridge::CustomJavaModule> &>(
+           ClickGUIBridge::getCachedModules()))
+    for (auto &set : mod.settings)
+      if (set.typingState) {
+        set.inputBuf.clear();
+        return;
+      }
+  int cap = 0;
+  if (std::string *text = activeNativeInput(cap)) {
+    text->clear();
+  } else if (s_cpEditingField > 0) {
+    (s_cpEditingField == 1 ? s_cpMinBuf : s_cpMaxBuf)[0] = 0;
+    (s_cpEditingField == 1 ? s_cpMinLen : s_cpMaxLen) = 0;
+  }
+}
+
+bool handleSelectAll(UINT msg, WPARAM wParam) {
+  if (msg == WM_LBUTTONDOWN) s_inputSelected = false;
+
+  if (msg == WM_KEYDOWN) {
+    const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 &&
+                      (GetAsyncKeyState(VK_MENU) & 0x8000) == 0;
+    if (ctrl && wParam == 'A' && isTypingAnywhere()) {
+      s_inputSelected = true;
+      return true;
+    }
+    if (!s_inputSelected) return false;
+    if (wParam == VK_DELETE || (ctrl && wParam == 'V' && IsClipboardFormatAvailable(CF_TEXT))) {
+      clearActiveInput();
+      s_inputSelected = false;
+      return wParam == VK_DELETE;
+    }
+    if (wParam == VK_ESCAPE || wParam == VK_RETURN || wParam == VK_LEFT || wParam == VK_RIGHT ||
+        wParam == VK_HOME || wParam == VK_END)
+      s_inputSelected = false;
+    return false;
+  }
+
+  if (msg == WM_CHAR && s_inputSelected) {
+    if (wParam != 8 && wParam < 32) return false;
+    clearActiveInput();
+    s_inputSelected = false;
+    return wParam == 8;
+  }
+  return false;
 }
 
 } // namespace
 
 namespace ClickGUIState {
+
+bool isTypingNative() {
+  return hasActiveNativeInput() || ClickGUIHelpers::isEditorActive() || s_cpEditingField > 0;
+}
+
+void stopTyping() {
+  s_typingSearch = s_typingModuleSearch = s_typingApiKey = s_typingAutoGG =
+      s_typingUrchinKey = s_typingSeraphKey = s_typingAuroraApiKey =
+          s_typingPrefix = s_typingMuteTagPlayer = s_typingNickRollTarget =
+              s_typingProfileName = false;
+  s_cpEditingField = 0;
+  s_inputSelected = false;
+}
 
 void triggerPlayerSearch(const std::string &searchName) {
   if (searchName.empty()) return;
@@ -85,7 +158,7 @@ void triggerPlayerSearch(const std::string &searchName) {
   NotificationManager::getInstance()->add(
       "Stats", "Fetching player ID...", NotificationType::Info);
 
-  std::thread([searchName, key, keyless, hasValidKey]() {
+  ThreadTracker::spawn("Input.cpp:95", [searchName, key, keyless, hasValidKey]() {
     SafeGuard::installSehTranslator();
     SafeGuard::run("ClickGUI::statsLookup", [&]() {
       std::string exactName;
@@ -98,16 +171,10 @@ void triggerPlayerSearch(const std::string &searchName) {
         if (!keyless && hasValidKey) {
           statsOpt = Hypixel::getPlayerStats(key, *uuidOpt);
           if (!statsOpt) {
-            statsOpt = AbyssService::getPlayerStats(*uuidOpt);
-          }
-          if (!statsOpt) {
-            statsOpt = PrismService::getPlayerStats(*uuidOpt);
+            statsOpt = KeylessStats::get(*uuidOpt);
           }
         } else {
-          statsOpt = AbyssService::getPlayerStats(*uuidOpt);
-          if (!statsOpt) {
-            statsOpt = PrismService::getPlayerStats(*uuidOpt);
-          }
+          statsOpt = KeylessStats::get(*uuidOpt);
           if (!statsOpt && hasValidKey) {
             statsOpt = Hypixel::getPlayerStats(key, *uuidOpt);
           }
@@ -127,7 +194,7 @@ void triggerPlayerSearch(const std::string &searchName) {
           std::string urchinKey = Config::getUrchinApiKey();
           if (!urchinKey.empty()) {
             std::string monthlyTarget = !s_lookupResult.uuid.empty() ? s_lookupResult.uuid : (!exactName.empty() ? exactName : searchName);
-            std::thread([monthlyTarget]() {
+            ThreadTracker::spawn("Input.cpp:137", [monthlyTarget]() {
               SafeGuard::installSehTranslator();
               SafeGuard::run("ClickGUI::monthlyFetch", [&]() {
                 auto m = Urchin::getMonthlyStats(monthlyTarget, true);
@@ -135,12 +202,12 @@ void triggerPlayerSearch(const std::string &searchName) {
                   s_lookupUrchinMonthly = m;
                 }
               });
-            }).detach();
+            });
           }
 
           if (Config::isTagsEnabled()) {
             std::string uuid = s_lookupResult.uuid;
-            std::thread([searchName, uuid]() {
+            ThreadTracker::spawn("Input.cpp:150", [searchName, uuid]() {
               SafeGuard::installSehTranslator();
               SafeGuard::run("ClickGUI::tagFetch", [&]() {
                 std::string activeS = Config::getActiveTagService();
@@ -182,7 +249,7 @@ void triggerPlayerSearch(const std::string &searchName) {
                 }
                 s_tagsFetched = true;
               });
-            }).detach();
+            });
           }
 
           std::string uuid = s_lookupResult.uuid;
@@ -191,13 +258,14 @@ void triggerPlayerSearch(const std::string &searchName) {
             s_skinLoading = true;
             s_skinPendingReady = false;
             s_headPendingReady = false;
-            std::thread([skinTargetName, uuid]() {
+            ThreadTracker::spawn("Input.cpp:200", [skinTargetName, uuid]() {
               SafeGuard::installSehTranslator();
               SafeGuard::run("ClickGUI::skinFetch", [&]() {
                 std::string cleanUuid;
                 for (char c : uuid) if (c != '-') cleanUuid += c;
 
                 std::string officialSkinUrl;
+                std::string officialCapeUrl;
                 bool mojangDetectedSlim = false;
                 bool hasMojangModel = false;
 
@@ -224,36 +292,43 @@ void triggerPlayerSearch(const std::string &searchName) {
                   std::string mojangUrl = "https://sessionserver.mojang.com/session/minecraft/profile/" + cleanUuid;
                   std::string mojangBody;
                   if (Http::get(mojangUrl, mojangBody, "", "", "Mozilla/5.0")) {
-                    size_t valPos = mojangBody.find("\"value\"");
-                    if (valPos != std::string::npos) {
-                      size_t q1 = mojangBody.find('"', valPos + 7);
-                      if (q1 != std::string::npos) {
-                        size_t q2 = mojangBody.find('"', q1 + 1);
-                        if (q2 != std::string::npos) {
-                          std::string b64 = mojangBody.substr(q1 + 1, q2 - (q1 + 1));
-                          std::string decoded = base64Decode(b64);
-                          hasMojangModel = true;
-                          if (decoded.find("\"model\"") != std::string::npos &&
-                              decoded.find("\"slim\"") != std::string::npos) {
-                            mojangDetectedSlim = true;
-                          }
-                          size_t skinPos = decoded.find("\"SKIN\"");
-                          if (skinPos != std::string::npos) {
-                            size_t uPos = decoded.find("\"url\"", skinPos);
-                            if (uPos != std::string::npos) {
-                              size_t uq1 = decoded.find('"', uPos + 5);
-                              if (uq1 != std::string::npos) {
-                                size_t uq2 = decoded.find('"', uq1 + 1);
-                                if (uq2 != std::string::npos) {
-                                  officialSkinUrl = decoded.substr(uq1 + 1, uq2 - (uq1 + 1));
-                                }
-                              }
-                            }
-                          }
-                        }
+                    // profile.properties[].value = base64 of
+                    // {"textures":{"SKIN":{"url":..,"metadata":{"model":"slim"}},"CAPE":{"url":..}}}
+                    const auto profile = Json::parse(mojangBody);
+                    std::string b64;
+                    if (Json::findString(Json::root(profile), "value", b64)) {
+                      const auto textures = Json::parse(base64Decode(b64));
+                      const Json::Value *tex = Json::root(textures);
+                      hasMojangModel = true;
+                      std::string model;
+                      if (Json::findString(tex, "model", model) && model == "slim") {
+                        mojangDetectedSlim = true;
                       }
+                      Json::findString(Json::find(tex, "CAPE"), "url", officialCapeUrl);
+                      Json::findString(Json::find(tex, "SKIN"), "url", officialSkinUrl);
                     }
                   }
+                }
+
+                {
+                  std::vector<uint8_t> capePixels;
+                  int cw = 0, chh = 0;
+                  std::string capeData;
+                  if (!officialCapeUrl.empty() &&
+                      Http::get(officialCapeUrl, capeData, "", "", "Mozilla/5.0") &&
+                      capeData.size() > 50 && capeData.size() < 1024 * 1024) {
+                    int cn = 0;
+                    unsigned char *cpx = stbi_load_from_memory(
+                        (const stbi_uc *)capeData.data(), (int)capeData.size(),
+                        &cw, &chh, &cn, STBI_rgb_alpha);
+                    if (cpx && cw > 0 && chh > 0)
+                      capePixels.assign(cpx, cpx + cw * chh * 4);
+                    if (cpx) stbi_image_free(cpx);
+                  }
+                  s_capePendingData = std::move(capePixels);
+                  s_capePendingW = cw;
+                  s_capePendingH = chh;
+                  s_capePendingReady = true;
                 }
 
                 std::string skinData;
@@ -335,12 +410,12 @@ void triggerPlayerSearch(const std::string &searchName) {
 
                 s_skinLoading = false;
               });
-            }).detach();
+            });
           }
         } else {
           NotificationManager::getInstance()->add(
               "Hypixel",
-              keyless ? "Abyss / Prism API failed"
+              keyless ? "Keyless APIs failed"
                       : "Check API-Key or Connectivity",
               NotificationType::Error);
         }
@@ -350,13 +425,16 @@ void triggerPlayerSearch(const std::string &searchName) {
       }
     });
     s_searching = false;
-  }).detach();
+  });
 }
 
 } // namespace ClickGUIState
 
 void ClickGUI::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
   if (!s_open)
+    return;
+
+  if (handleSelectAll(msg, wParam))
     return;
 
   if (ClickGUIHelpers::handleEditorMessage(msg, wParam, lParam))
@@ -370,7 +448,8 @@ void ClickGUI::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
       HWND hwnd = GetActiveWindow();
       if (hwnd) {
         ScreenToClient(hwnd, &pt);
-        ClickGUI::handleScrollB((float)pt.x, (float)pt.y, (int)delta);
+        const float gs = ClickGUIHelpers::guiScale();
+        ClickGUI::handleScrollB((float)pt.x / gs, (float)pt.y / gs, (int)delta);
       }
     } else {
       s_targetScroll -= (float)delta * 0.5f;
@@ -379,9 +458,74 @@ void ClickGUI::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
   }
 
   if (msg == WM_KEYDOWN) {
+    auto anyJavaTyping = []() {
+      for (auto &mod : ClickGUIBridge::getCachedModules())
+        for (auto &set : mod.settings)
+          if (set.typingState) return true;
+      return false;
+    };
+    const bool anyDropdown = s_isSortColumnDropdownOpen || s_isSortOrderDropdownOpen ||
+                             s_isTabDisplayDropdownOpen || s_isPingModeDropdownOpen ||
+                             s_isTagsDropdownOpen;
+    const bool typing = hasActiveNativeInput() || anyJavaTyping();
+
     if (wParam == VK_ESCAPE) {
+      if (s_waitingForKey || s_waitingForUninjectKey || s_waitingPluginKeybind)
+        return;
+      if (typing) {
+        stopTyping();
+        for (auto &mod : const_cast<std::vector<ClickGUIBridge::CustomJavaModule>&>(
+                 ClickGUIBridge::getCachedModules()))
+          for (auto &set : mod.settings) set.typingState = false;
+        return;
+      }
+      if (anyDropdown) {
+        s_isSortColumnDropdownOpen = s_isSortOrderDropdownOpen =
+            s_isTabDisplayDropdownOpen = s_isPingModeDropdownOpen =
+                s_isTagsDropdownOpen = false;
+        ClickGUIHelpers::dropdownKeyReset();
+        return;
+      }
+      if (s_cpEditingField > 0 || s_colorPickerOpen) {
+        s_cpEditingField = 0;
+        s_colorPickerOpen = false;
+        return;
+      }
+      if (!s_moduleSearch.empty()) {
+        s_moduleSearch.clear();
+        return;
+      }
       toggle();
       return;
+    }
+
+    if (anyDropdown && !typing) {
+      if (wParam == VK_UP) { ClickGUIHelpers::dropdownKeyInput(-1, false); return; }
+      if (wParam == VK_DOWN) { ClickGUIHelpers::dropdownKeyInput(1, false); return; }
+      if (wParam == VK_RETURN || wParam == VK_SPACE) {
+        ClickGUIHelpers::dropdownKeyInput(0, true);
+        return;
+      }
+    }
+
+    if (!typing) {
+      const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+      const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+      if (ctrl && wParam == 'F') {
+        s_typingModuleSearch = true;
+        return;
+      }
+      if (ctrl && wParam == VK_TAB) {
+        const int count = 9;
+        s_moduleSearch.clear();
+        s_targetTab = ((s_targetTab + (shift ? -1 : 1)) % count + count) % count;
+        ClickGUIHelpers::cancelInlineEditors();
+        return;
+      }
+      if (wParam == VK_PRIOR) { s_targetScroll -= 320.0f; return; }
+      if (wParam == VK_NEXT) { s_targetScroll += 320.0f; return; }
+      if (wParam == VK_HOME) { s_targetScroll = 0.0f; return; }
+      if (wParam == VK_END) { s_targetScroll = s_maxScroll; return; }
     }
     if ((wParam == 'V') && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) {
       ClickGUIBridge::CustomJavaSetting* activeJavaSetting = nullptr;
@@ -519,6 +663,19 @@ void ClickGUI::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                                                   NotificationType::Success);
           s_muteTagPlayerInput.clear();
           s_typingMuteTagPlayer = false;
+        }
+        if (s_typingProfileName) {
+          if (Config::saveProfile(s_profileNameInput)) {
+            NotificationManager::getInstance()->add(
+                "Profiles", "Saved profile: " + s_profileNameInput,
+                NotificationType::Success);
+            s_profileNameInput.clear();
+          } else {
+            NotificationManager::getInstance()->add(
+                "Profiles", "Enter a valid name (letters, numbers, - _)",
+                NotificationType::Warning);
+          }
+          s_typingProfileName = false;
         }
         if (s_typingNickRollTarget) {
           Config::setNickRollTargetWord(s_nickRollTargetInput);

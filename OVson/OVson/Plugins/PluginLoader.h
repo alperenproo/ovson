@@ -1,18 +1,9 @@
 #pragma once
 
 #include <string>
-#include <vector>
 #include <jni.h>
 
 namespace PluginLoader {
-
-    struct PluginContext {
-        std::string name;
-        std::string version;
-        std::string author;
-        jobject pluginInstance;
-        bool enabled;
-    };
 
     std::wstring getAppDataDir();
 
@@ -22,17 +13,20 @@ namespace PluginLoader {
 
     void reloadPlugins();
 
-    const std::vector<PluginContext>& getLoadedPlugins();
+    void refreshPluginState();
 
     jobject getEventBus();
-    
+
     jclass getPluginManagerClass(JNIEnv* env);
-    
+
     jobject getAPIClassLoader();
-    
+
     jclass loadAPIClass(JNIEnv* env, const char* name);
-    
+
     void postEvent(jobject eventInstance);
 
     bool hasPlugins();
+
+    int registerNativesSafe(JNIEnv* env, jclass cls, const JNINativeMethod* methods, int count,
+                            const char* className);
 }

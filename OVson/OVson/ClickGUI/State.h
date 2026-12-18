@@ -20,6 +20,10 @@ extern float       s_animAlpha;
 extern float       s_targetAlpha;
 extern float       s_openingScale;
 
+extern float g_perfFps;
+extern float g_perfGuiMs;
+extern float g_perfGuiCpuMs;
+
 extern int   s_activeTab;
 extern int   s_targetTab;
 extern float s_tabIndicatorY;
@@ -40,6 +44,7 @@ extern std::string s_auroraApiKeyInput;
 extern std::string s_prefixInput;
 extern std::string s_muteTagPlayerInput;
 extern std::string s_nickRollTargetInput;
+extern std::string s_profileNameInput;
 
 extern bool s_typingSearch;
 extern bool s_typingModuleSearch;
@@ -51,6 +56,8 @@ extern bool s_typingAuroraApiKey;
 extern bool s_typingPrefix;
 extern bool s_typingMuteTagPlayer;
 extern bool s_typingNickRollTarget;
+extern bool s_typingProfileName;
+extern bool s_inputSelected;
 extern bool s_waitingForNickRollKey;
 
 extern float s_scrollOffset;
@@ -112,11 +119,18 @@ extern std::vector<uint8_t>                   s_skinPendingData;
 extern int                                    s_skinPendingW;
 extern int                                    s_skinPendingH;
 extern std::atomic<bool>                      s_skinPendingReady;
+extern GLuint                                 s_lookupCapeTexId;
+extern std::vector<uint8_t>                   s_capePendingData;  // empty = no cape
+extern int                                    s_capePendingW;
+extern int                                    s_capePendingH;
+extern std::atomic<bool>                      s_capePendingReady;
 extern GLuint                                 s_lookupHeadTexId;
 extern std::vector<uint8_t>                   s_headPendingData;
 extern int                                    s_headPendingW;
 extern int                                    s_headPendingH;
 extern std::atomic<bool>                      s_headPendingReady;
+bool isTypingNative();
+void stopTyping();
 void triggerPlayerSearch(const std::string &searchName);
 
 extern float g_x;
@@ -128,6 +142,8 @@ extern float s_dragOffsetX;
 extern float s_dragOffsetY;
 extern bool  s_waitingForKey;
 extern bool  s_waitingForUninjectKey;
+extern void *s_waitingPluginKeybind;
+extern void *s_openPluginColor;
 
 struct SwitchAnim {
   float currX = 0.0f;

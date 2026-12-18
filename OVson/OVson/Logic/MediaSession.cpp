@@ -11,7 +11,13 @@
 #include <winrt/Windows.Media.Control.h>
 #include <winrt/Windows.Storage.Streams.h>
 
+#include <audiopolicy.h>
+#include <mmdeviceapi.h>
+#pragma comment(lib, "ole32.lib")
+
 #include <atomic>
+#include <cwctype>
+#include <string>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -36,11 +42,104 @@ std::thread g_worker;
 std::atomic<bool> g_running{false};
 std::condition_variable g_cv;
 
-enum class Command { Next, Previous, PlayPause, Shuffle, Repeat, Seek };
+enum class Command { Next, Previous, PlayPause, Shuffle, Repeat, Seek, Volume };
 struct CommandRequest {
   Command command = Command::PlayPause;
   std::int64_t positionMs = 0;
+  float volume = 1.0f;
 };
+
+// last known mixer volume of the playing app (guarded by g_mutex)
+bool g_hasVolume = false;
+float g_volume = 1.0f;
+
+std::wstring volumeTokenFor(const std::string &sourceApp) {
+  std::string t = sourceApp;
+  const size_t bang = t.find('!');
+  if (bang != std::string::npos) t = t.substr(bang + 1);
+  for (auto &c : t) c = (char)::tolower((unsigned char)c);
+  if (t.size() > 4 && t.compare(t.size() - 4, 4, ".exe") == 0)
+    t.resize(t.size() - 4);
+  return std::wstring(t.begin(), t.end());
+}
+
+ISimpleAudioVolume *findAppVolume(const std::string &sourceApp) {
+  const std::wstring token = volumeTokenFor(sourceApp);
+  if (token.size() < 3) return nullptr;
+
+  IMMDeviceEnumerator *enumerator = nullptr;
+  IMMDevice *device = nullptr;
+  IAudioSessionManager2 *manager = nullptr;
+  IAudioSessionEnumerator *sessions = nullptr;
+  ISimpleAudioVolume *found = nullptr;
+
+  if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
+                              CLSCTX_ALL, IID_PPV_ARGS(&enumerator))))
+    return nullptr;
+  if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eMultimedia, &device)) &&
+      SUCCEEDED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL,
+                                 nullptr, reinterpret_cast<void **>(&manager))) &&
+      SUCCEEDED(manager->GetSessionEnumerator(&sessions))) {
+    int count = 0;
+    sessions->GetCount(&count);
+    for (int i = 0; i < count && !found; ++i) {
+      IAudioSessionControl *control = nullptr;
+      IAudioSessionControl2 *control2 = nullptr;
+      if (FAILED(sessions->GetSession(i, &control)) || !control) continue;
+      if (SUCCEEDED(control->QueryInterface(IID_PPV_ARGS(&control2))) && control2) {
+        DWORD pid = 0;
+        if (SUCCEEDED(control2->GetProcessId(&pid)) && pid != 0) {
+          HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+          if (process) {
+            wchar_t path[MAX_PATH]{};
+            DWORD len = MAX_PATH;
+            if (QueryFullProcessImageNameW(process, 0, path, &len)) {
+              std::wstring name(path, len);
+              const size_t slash = name.find_last_of(L"\\/");
+              if (slash != std::wstring::npos) name = name.substr(slash + 1);
+              for (auto &c : name) c = (wchar_t)towlower(c);
+              if (name.find(token) != std::wstring::npos)
+                control2->QueryInterface(IID_PPV_ARGS(&found));
+            }
+            CloseHandle(process);
+          }
+        }
+        control2->Release();
+      }
+      control->Release();
+    }
+  }
+  if (sessions) sessions->Release();
+  if (manager) manager->Release();
+  if (device) device->Release();
+  enumerator->Release();
+  return found;
+}
+
+void refreshAppVolume(const std::string &sourceApp) {
+  bool has = false;
+  float vol = 1.0f;
+  if (ISimpleAudioVolume *v = findAppVolume(sourceApp)) {
+    has = SUCCEEDED(v->GetMasterVolume(&vol));
+    v->Release();
+  }
+  std::lock_guard<std::mutex> lock(g_mutex);
+  g_hasVolume = has;
+  g_volume = vol;
+}
+
+void applyAppVolume(const std::string &sourceApp, float volume) {
+  if (volume < 0.0f) volume = 0.0f;
+  if (volume > 1.0f) volume = 1.0f;
+  if (ISimpleAudioVolume *v = findAppVolume(sourceApp)) {
+    if (SUCCEEDED(v->SetMasterVolume(volume, nullptr))) {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      g_hasVolume = true;
+      g_volume = volume;
+    }
+    v->Release();
+  }
+}
 std::mutex g_commandMutex;
 std::deque<CommandRequest> g_commands;
 
@@ -118,6 +217,9 @@ void runCommand(const WinrtControl::GlobalSystemMediaTransportControlsSession &s
       session.TryChangeAutoRepeatModeAsync(nextMode).get();
       break;
     }
+    case Command::Volume:
+      applyAppVolume(toUtf8(session.SourceAppUserModelId()), request.volume);
+      break;
     case Command::Seek: {
       const auto info = session.GetPlaybackInfo();
       if (info && !info.Controls().IsPlaybackPositionEnabled()) break;
@@ -232,6 +334,16 @@ void poll(const WinrtControl::GlobalSystemMediaTransportControlsSessionManager &
                      next.canSeek ? 1 : 0);
       }
     }
+    {
+      static std::uint64_t s_lastVolumeRead = 0;
+      static std::string s_lastVolumeApp;
+      const std::uint64_t nowVol = GetTickCount64();
+      if (next.sourceApp != s_lastVolumeApp || nowVol - s_lastVolumeRead >= 600) {
+        s_lastVolumeApp = next.sourceApp;
+        s_lastVolumeRead = nowVol;
+        refreshAppVolume(next.sourceApp);
+      }
+    }
     next.valid = !next.title.empty() || !next.artist.empty();
     next.sampledAtMs = GetTickCount64();
 
@@ -262,6 +374,8 @@ void poll(const WinrtControl::GlobalSystemMediaTransportControlsSessionManager &
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     next.artworkVersion = g_artworkVersion;
+    next.hasVolume = next.valid && g_hasVolume;
+    next.volume = g_volume;
     g_snapshot = next;
   }
 }
@@ -359,5 +473,31 @@ void togglePlayPause() { queue(Command::PlayPause); }
 void toggleShuffle() { queue(Command::Shuffle); }
 void cycleRepeat() { queue(Command::Repeat); }
 void seekTo(std::int64_t positionMs) { queue(Command::Seek, positionMs); }
+
+void setVolume(float volume01) {
+  {
+    std::lock_guard<std::mutex> lock(g_commandMutex);
+    bool replaced = false;
+    for (auto &req : g_commands) {  // coalesce while dragging
+      if (req.command == Command::Volume) {
+        req.volume = volume01;
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced && g_commands.size() < 16) {
+      CommandRequest req;
+      req.command = Command::Volume;
+      req.volume = volume01;
+      g_commands.push_back(req);
+    }
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_volume = volume01 < 0.0f ? 0.0f : (volume01 > 1.0f ? 1.0f : volume01);
+    g_snapshot.volume = g_volume;
+  }
+  g_cv.notify_one();
+}
 
 } // namespace OVson::Media

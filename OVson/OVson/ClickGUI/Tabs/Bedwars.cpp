@@ -7,7 +7,6 @@
 #include "../State.h"
 #include "../Theme.h"
 #include "../../Config/Config.h"
-#include "../../Logic/BedDefense/BedDefenseManager.h"
 #include "../../Logic/Bedwars/BedwarsConfig.h"
 #include "../../Logic/Bedwars/BedwarsCore.h"
 #include "../../Logic/Bedwars/BedwarsRuntime.h"
@@ -50,24 +49,24 @@ void renderBedwars(TabCtx &ctx) {
   auto drawSimpleToggleCard = [&](const char *title, const char *description,
                                   bool value, int switchId, auto setter) {
     if (!shouldShowInSearch(title, description)) return;
-    const bool hCard = isHovered(mx, my, cardX, cy - 10.0f, cardW, 60.0f);
+    const bool hCard = isHovered(mx, my, cardX, cy - 10.0f, cardW, kCardTopH);
     glDisable(GL_TEXTURE_2D);
-    drawThemeCard(cardX, cy - 10.0f, cardW, 60.0f, hCard, alpha, value);
+    drawThemeCard(cardX, cy - 10.0f, cardW, kCardTopH, hCard, alpha, value);
     glEnable(GL_TEXTURE_2D);
 
-    g_guiFont.drawString(cx, cy, title,
-                         applyAlpha(0xFFFFFFFF, alpha), 0.44f);
-    g_guiFont.drawString(cx, cy + 18.0f, description,
-                         applyAlpha(0xFFA0A0A5, alpha), 0.40f);
+    drawSearchText(cx, cardTitleY(cy - 10.0f), title,
+                         applyAlpha(0xFFFFFFFF, alpha), kCardTitleScale);
+    drawSearchText(cx, cardDescY(cy - 10.0f), description,
+                         applyAlpha(0xFFA0A0A5, alpha), kCardDescScale);
 
     glDisable(GL_TEXTURE_2D);
-    drawSwitch(switchId, swX, cy + 10.0f, value, hCard, alpha);
+    drawSwitch(switchId, swX, cardSwitchY(cy - 10.0f), value, hCard, alpha);
     glEnable(GL_TEXTURE_2D);
 
     if (clickEvent && hCard) {
       setter(!value);
     }
-    cy += 75.0f;
+    cy += kCardTopH + kCardGap;
   };
 
   auto drawToggleSliderCard = [&](const char *title, const char *description,
@@ -81,13 +80,13 @@ void renderBedwars(TabCtx &ctx) {
     drawThemeCard(cardX, cy - 10.0f, cardW, 95.0f, hCard, alpha, toggleVal);
     glEnable(GL_TEXTURE_2D);
 
-    g_guiFont.drawString(cx, cy, title,
-                         applyAlpha(0xFFFFFFFF, alpha), 0.44f);
-    g_guiFont.drawString(cx, cy + 18.0f, description,
-                         applyAlpha(0xFFA0A0A5, alpha), 0.40f);
+    drawSearchText(cx, cardTitleY(cy - 10.0f), title,
+                         applyAlpha(0xFFFFFFFF, alpha), kCardTitleScale);
+    drawSearchText(cx, cardDescY(cy - 10.0f), description,
+                         applyAlpha(0xFFA0A0A5, alpha), kCardDescScale);
 
     glDisable(GL_TEXTURE_2D);
-    drawSwitch(switchId, swX, cy + 10.0f, toggleVal, hCard, alpha);
+    drawSwitch(switchId, swX, cardSwitchY(cy - 10.0f), toggleVal, hCard, alpha);
     glEnable(GL_TEXTURE_2D);
 
     if (clickEvent && isHovered(mx, my, swX - 5.0f, cy + 5.0f, 45.0f, 25.0f)) {
@@ -99,50 +98,55 @@ void renderBedwars(TabCtx &ctx) {
     const float labelW = g_guiFont.getStringWidth(sliderLabel) * (0.40f / 0.5f) + 16.0f;
     const float slX = cx + labelW;
     const float slW = valRight - 66.0f - slX;
-    g_guiFont.drawString(cx, cy + 50.0f, sliderLabel,
-                         applyAlpha(0xFFFFFFFF, alpha), 0.40f);
+    drawTextV(cx, cy + 46.0f, 24.0f, sliderLabel,
+              applyAlpha(kFieldLabelColor, alpha), kFieldLabelScale);
 
     float workingVal = sliderVal;
-    bool changed = drawSlider(sliderId, slX, cy + 57.0f, slW, 8.0f,
+    bool changed = drawSlider(sliderId, slX, cy + 54.0f, slW, 8.0f,
                               workingVal, minVal, maxVal, mx, my, lClick, alpha);
-    changed = drawNumericInput(sliderId, valRight - 60.0f, cy + 44.0f, 60.0f,
+    changed = drawNumericInput(sliderId, valRight - 60.0f, cy + 46.0f, 60.0f,
                                24.0f, workingVal, minVal, maxVal, 0, suffix,
                                mx, my, clickEvent, alpha) || changed;
     if (changed) {
       sliderSetter(workingVal);
     }
 
-    cy += 110.0f;
+    cy += 95.0f + kCardGap;
   };
 
   if (s_moduleSearch.empty()) {
-    g_guiFont.drawString(cx, cy, "Bedwars Features", applyAlpha(0xFFFFFFFF, alpha), 0.50f);
-    cy += 30.0f;
+    drawSectionLabel(cx, cy, "Bedwars Features", alpha);
+    cy += 40.0f;
   }
 
   if (shouldShowInSearch("Bedwars Tools", "Master switch for all Bedwars features")) {
-    const bool hCard = isHovered(mx, my, cardX, cy - 10.0f, cardW, 60.0f);
+    const bool hCard = isHovered(mx, my, cardX, cy - 10.0f, cardW, kCardTopH);
     glDisable(GL_TEXTURE_2D);
-    drawThemeCard(cardX, cy - 10.0f, cardW, 60.0f, hCard, alpha, master);
+    drawThemeCard(cardX, cy - 10.0f, cardW, kCardTopH, hCard, alpha, master);
     glEnable(GL_TEXTURE_2D);
 
-    g_guiFont.drawString(cx, cy, "Bedwars Tools",
-                         applyAlpha(0xFFFFFFFF, alpha), 0.44f);
+    drawSearchText(cx, cardTitleY(cy - 10.0f), "Bedwars Tools",
+                         applyAlpha(0xFFFFFFFF, alpha), kCardTitleScale);
     std::string detail = master
         ? (runtime.mapName.empty() ? "Active - Waiting for game" : "Active - Map: " + runtime.mapName)
         : "Master switch; controls all Bedwars overlays and alerts";
-    g_guiFont.drawString(cx, cy + 18.0f, detail.c_str(),
-                         applyAlpha(master ? 0xFF8FD6FF : 0xFFA0A0A5, alpha), 0.40f);
+    drawSearchText(cx, cardDescY(cy - 10.0f), detail.c_str(),
+                         applyAlpha(master ? 0xFF8FD6FF : 0xFFA0A0A5, alpha), kCardDescScale);
 
     glDisable(GL_TEXTURE_2D);
-    drawSwitch(500, swX, cy + 10.0f, master, hCard, alpha);
+    drawSwitch(500, swX, cardSwitchY(cy - 10.0f), master, hCard, alpha);
     glEnable(GL_TEXTURE_2D);
 
     if (clickEvent && hCard) {
       BwConfig::setMasterEnabled(!master);
     }
-    cy += 75.0f;
+    cy += kCardTopH + kCardGap;
   }
+
+  drawSimpleToggleCard("Steady Shop Clicks",
+                       "Bought items stay in place instead of sticking to the cursor",
+                       Config::isSteadyShopClicksEnabled(), 5390,
+                       [](bool on) { Config::setSteadyShopClicksEnabled(on); });
 
   if (s_moduleSearch.empty()) {
     cy += 8.0f;
@@ -306,22 +310,22 @@ void renderBedwars(TabCtx &ctx) {
   }
 
   if (shouldShowInSearch("Visibility Mode", "Condition required to detect enemy players for alerts")) {
-    const float cardH = 75.0f;
+    const float cardH = cardHeightForRows(1, 24.0f);
     const bool hCard = isHovered(mx, my, cardX, cy - 10.0f, cardW, cardH);
     glDisable(GL_TEXTURE_2D);
     drawThemeCard(cardX, cy - 10.0f, cardW, cardH, hCard, alpha);
     glEnable(GL_TEXTURE_2D);
 
-    g_guiFont.drawString(cx, cy, "Visibility Mode",
-                         applyAlpha(0xFFFFFFFF, alpha), 0.44f);
-    g_guiFont.drawString(cx, cy + 18.0f, "Condition required to detect enemy players for alerts",
-                         applyAlpha(0xFFA0A0A5, alpha), 0.40f);
+    drawSearchText(cx, cardTitleY(cy - 10.0f), "Visibility Mode",
+                         applyAlpha(0xFFFFFFFF, alpha), kCardTitleScale);
+    drawSearchText(cx, cardDescY(cy - 10.0f), "Condition required to detect enemy players for alerts",
+                         applyAlpha(0xFFA0A0A5, alpha), kCardDescScale);
 
     const char *vmLabels[] = {"Line of Sight", "Range Only", "Camera View"};
     const VisibilityMode vmValues[] = {VisibilityMode::LineOfSight, VisibilityMode::RangeOnly, VisibilityMode::CameraView};
     VisibilityMode curVm = settings.visibilityMode;
     float btnX = cx;
-    float btnY = cy + 40.0f;
+    float btnY = cardRowY(cy - 10.0f, 0);
     float btnW = 100.0f;
     float btnH = 24.0f;
     for (int i = 0; i < 3; ++i) {
@@ -331,33 +335,33 @@ void renderBedwars(TabCtx &ctx) {
       drawThemeButton(btnX, btnY, btnW, btnH, hov, sel, alpha);
       glEnable(GL_TEXTURE_2D);
       float tw = g_guiFont.getStringWidth(vmLabels[i]) * (0.38f / 0.5f);
-      g_guiFont.drawString(btnX + (btnW - tw) * 0.5f, btnY + 5.0f, vmLabels[i],
+      drawSearchText(btnX + (btnW - tw) * 0.5f, textY(btnY, btnH, 0.38f), vmLabels[i],
                            applyAlpha(sel ? 0xFFFFFFFF : 0xFF8A8A92, alpha), 0.38f);
       if (clickEvent && hov) {
         BwConfig::setVisibilityMode(vmValues[i]);
       }
       btnX += btnW + 8.0f;
     }
-    cy += cardH + 15.0f;
+    cy += cardH + kCardGap;
   }
 
   if (shouldShowInSearch("Alert Output", "Where detected enemy alerts are delivered")) {
-    const float cardH = 75.0f;
+    const float cardH = cardHeightForRows(1, 24.0f);
     const bool hCard = isHovered(mx, my, cardX, cy - 10.0f, cardW, cardH);
     glDisable(GL_TEXTURE_2D);
     drawThemeCard(cardX, cy - 10.0f, cardW, cardH, hCard, alpha);
     glEnable(GL_TEXTURE_2D);
 
-    g_guiFont.drawString(cx, cy, "Alert Output",
-                         applyAlpha(0xFFFFFFFF, alpha), 0.44f);
-    g_guiFont.drawString(cx, cy + 18.0f, "Where detected enemy alerts are delivered",
-                         applyAlpha(0xFFA0A0A5, alpha), 0.40f);
+    drawSearchText(cx, cardTitleY(cy - 10.0f), "Alert Output",
+                         applyAlpha(0xFFFFFFFF, alpha), kCardTitleScale);
+    drawSearchText(cx, cardDescY(cy - 10.0f), "Where detected enemy alerts are delivered",
+                         applyAlpha(0xFFA0A0A5, alpha), kCardDescScale);
 
     const char *aoLabels[] = {"Notification", "Chat", "Chat + Alert"};
     const AlertOutput aoValues[] = {AlertOutput::Overlay, AlertOutput::Chat, AlertOutput::Both};
     AlertOutput curAo = settings.alertOutput;
     float btnX = cx;
-    float btnY = cy + 40.0f;
+    float btnY = cardRowY(cy - 10.0f, 0);
     float btnW = 100.0f;
     float btnH = 24.0f;
     for (int i = 0; i < 3; ++i) {
@@ -367,14 +371,14 @@ void renderBedwars(TabCtx &ctx) {
       drawThemeButton(btnX, btnY, btnW, btnH, hov, sel, alpha);
       glEnable(GL_TEXTURE_2D);
       float tw = g_guiFont.getStringWidth(aoLabels[i]) * (0.38f / 0.5f);
-      g_guiFont.drawString(btnX + (btnW - tw) * 0.5f, btnY + 5.0f, aoLabels[i],
+      drawSearchText(btnX + (btnW - tw) * 0.5f, textY(btnY, btnH, 0.38f), aoLabels[i],
                            applyAlpha(sel ? 0xFFFFFFFF : 0xFF8A8A92, alpha), 0.38f);
       if (clickEvent && hov) {
         BwConfig::setAlertOutput(aoValues[i]);
       }
       btnX += btnW + 8.0f;
     }
-    cy += cardH + 15.0f;
+    cy += cardH + kCardGap;
   }
 
   drawSimpleToggleCard(
@@ -386,19 +390,21 @@ void renderBedwars(TabCtx &ctx) {
 
   if (shouldShowInSearch("Share to Game Chat", "Broadcast enemy alerts to party or guild chat")) {
     const bool shareOn = BwConfig::isAlertShareChatEnabled();
-    const float cardH = shareOn ? 108.0f : 60.0f;
+    const float cardTarget = shareOn ? cardHeightForRows(2, 22.0f) : kCardTopH;
+    const float cardH = cardExpandHeight("bw.share", cardTarget);
     const bool hCard = isHovered(mx, my, cardX, cy - 10.0f, cardW, cardH);
     glDisable(GL_TEXTURE_2D);
     drawThemeCard(cardX, cy - 10.0f, cardW, cardH, hCard, alpha, shareOn);
     glEnable(GL_TEXTURE_2D);
+    CardClip _clip(cardX, cy - 10.0f, cardW, cardH, cardH != cardTarget);
 
-    g_guiFont.drawString(cx, cy, "Share to Game Chat",
-                         applyAlpha(0xFFFFFFFF, alpha), 0.44f);
-    g_guiFont.drawString(cx, cy + 18.0f, "Broadcast enemy alerts to party, guild, or all chat",
-                         applyAlpha(0xFFA0A0A5, alpha), 0.40f);
+    drawSearchText(cx, cardTitleY(cy - 10.0f), "Share to Game Chat",
+                         applyAlpha(0xFFFFFFFF, alpha), kCardTitleScale);
+    drawSearchText(cx, cardDescY(cy - 10.0f), "Broadcast enemy alerts to party, guild, or all chat",
+                         applyAlpha(0xFFA0A0A5, alpha), kCardDescScale);
 
     glDisable(GL_TEXTURE_2D);
-    drawSwitch(509, swX, cy + 10.0f, shareOn, hCard, alpha);
+    drawSwitch(509, swX, cardSwitchY(cy - 10.0f), shareOn, hCard, alpha);
     glEnable(GL_TEXTURE_2D);
 
     if (clickEvent && (isHovered(mx, my, swX - 5.0f, cy + 5.0f, 45.0f, 25.0f) ||
@@ -406,12 +412,12 @@ void renderBedwars(TabCtx &ctx) {
       BwConfig::setAlertShareChatEnabled(!shareOn);
     }
 
-    if (shareOn) {
-      g_guiFont.drawString(cx, cy + 44.0f, "Channel:", applyAlpha(0xFFA0A0A5, alpha), 0.38f);
+    if (cardH > kCardTopH + 0.5f) {
+      drawTextV(cx, cardRowY(cy - 10.0f, 0), 22.0f, "Channel", applyAlpha(kFieldLabelColor, alpha), kFieldLabelScale);
       const char *channels[] = {"/pc", "/gc", "/ac"};
       int curCh = BwConfig::getAlertShareChannel();
       float chX = cx + 62.0f;
-      float chY = cy + 40.0f;
+      float chY = cardRowY(cy - 10.0f, 0);
       for (int i = 0; i < 3; ++i) {
         bool hov = isHovered(mx, my, chX, chY, 46.0f, 22.0f);
         bool sel = (curCh == i);
@@ -419,7 +425,7 @@ void renderBedwars(TabCtx &ctx) {
         drawThemeButton(chX, chY, 46.0f, 22.0f, hov, sel, alpha);
         glEnable(GL_TEXTURE_2D);
         float tw = g_guiFont.getStringWidth(channels[i]) * (0.36f / 0.5f);
-        g_guiFont.drawString(chX + (46.0f - tw) * 0.5f, chY + 5.0f, channels[i],
+        drawSearchText(chX + (46.0f - tw) * 0.5f, textY(chY, 22.0f, 0.36f), channels[i],
                              applyAlpha(sel ? 0xFFFFFFFF : 0xFF8A8A92, alpha), 0.36f);
         if (clickEvent && hov) {
           BwConfig::setAlertShareChannel(i);
@@ -427,7 +433,7 @@ void renderBedwars(TabCtx &ctx) {
         chX += 52.0f;
       }
 
-      g_guiFont.drawString(cx, cy + 76.0f, "Share:", applyAlpha(0xFFA0A0A5, alpha), 0.38f);
+      drawTextV(cx, cardRowY(cy - 10.0f, 1), 22.0f, "Share", applyAlpha(kFieldLabelColor, alpha), kFieldLabelScale);
       struct Cat { const char *name; bool on; };
       Cat cats[] = {
         {"Items", BwConfig::isAlertShareItemsEnabled()},
@@ -438,7 +444,7 @@ void renderBedwars(TabCtx &ctx) {
         {"Upgrades", BwConfig::isAlertShareUpgradesEnabled()}
       };
       float catX = cx + 52.0f;
-      float catY = cy + 72.0f;
+      float catY = cardRowY(cy - 10.0f, 1);
       for (int i = 0; i < 6; ++i) {
         float tw = g_guiFont.getStringWidth(cats[i].name) * (0.35f / 0.5f);
         float bw = tw + 14.0f;
@@ -447,7 +453,7 @@ void renderBedwars(TabCtx &ctx) {
         glDisable(GL_TEXTURE_2D);
         drawThemeButton(catX, catY, bw, 22.0f, hov, sel, alpha);
         glEnable(GL_TEXTURE_2D);
-        g_guiFont.drawString(catX + 7.0f, catY + 5.0f, cats[i].name,
+        drawSearchText(catX + 7.0f, textY(catY, 22.0f, 0.35f), cats[i].name,
                              applyAlpha(sel ? 0xFFFFFFFF : 0xFF8A8A92, alpha), 0.35f);
         if (clickEvent && hov) {
           switch (i) {
@@ -463,31 +469,31 @@ void renderBedwars(TabCtx &ctx) {
       }
     }
 
-    cy += cardH + 15.0f;
+    cy += cardH + kCardGap;
   }
 
   if (shouldShowInSearch("Alert Range", "Maximum scanning distance for enemies")) {
-    const bool hCard = isHovered(mx, my, cardX, cy - 10.0f, cardW, 60.0f);
+    const bool hCard = isHovered(mx, my, cardX, cy - 10.0f, cardW, kCardTopH);
     glDisable(GL_TEXTURE_2D);
-    drawThemeCard(cardX, cy - 10.0f, cardW, 60.0f, hCard, alpha);
+    drawThemeCard(cardX, cy - 10.0f, cardW, kCardTopH, hCard, alpha);
     glEnable(GL_TEXTURE_2D);
 
-    g_guiFont.drawString(cx, cy, "Alert Range",
-                         applyAlpha(0xFFFFFFFF, alpha), 0.44f);
+    drawTextV(cx, cy - 10.0f, kCardTopH, "Alert Range",
+              applyAlpha(0xFFFFFFFF, alpha), 0.44f);
     const float labelW = g_guiFont.getStringWidth("Alert Range") * (0.48f / 0.5f) + 16.0f;
     const float slX = cx + labelW + 40.0f;
     const float slW = valRight - 66.0f - slX;
 
     float workingRange = settings.playerAlertRange;
-    bool changed = drawSlider(700, slX, cy + 18.0f, slW, 8.0f,
+    bool changed = drawSlider(700, slX, cy + 16.0f, slW, 8.0f,
                               workingRange, 4.0f, 256.0f, mx, my, lClick, alpha);
-    changed = drawNumericInput(700, valRight - 60.0f, cy + 5.0f, 60.0f,
+    changed = drawNumericInput(700, valRight - 60.0f, cy + 8.0f, 60.0f,
                                24.0f, workingRange, 4.0f, 256.0f, 0, "m",
                                mx, my, clickEvent, alpha) || changed;
     if (changed) {
       BwConfig::setPlayerAlertRange(workingRange);
     }
-    cy += 75.0f;
+    cy += kCardTopH + kCardGap;
   }
 
   drawSimpleToggleCard(
@@ -505,18 +511,18 @@ void renderBedwars(TabCtx &ctx) {
   );
 
   if (shouldShowInSearch("Reset Bedwars Settings", "Restore default settings")) {
-    const bool hCard = isHovered(mx, my, cardX, cy - 10.0f, cardW, 60.0f);
+    const bool hCard = isHovered(mx, my, cardX, cy - 10.0f, cardW, kCardTopH);
     glDisable(GL_TEXTURE_2D);
-    drawThemeCard(cardX, cy - 10.0f, cardW, 60.0f, hCard, alpha);
+    drawThemeCard(cardX, cy - 10.0f, cardW, kCardTopH, hCard, alpha);
     glEnable(GL_TEXTURE_2D);
 
-    g_guiFont.drawString(cx, cy, "Reset Bedwars Settings",
-                         applyAlpha(0xFFFFFFFF, alpha), 0.44f);
+    drawSearchText(cx, cardTitleY(cy - 10.0f), "Reset Bedwars Settings",
+                         applyAlpha(0xFFFFFFFF, alpha), kCardTitleScale);
     const char *desc = resetArmedAt != 0 && GetTickCount64() - resetArmedAt < 8000
         ? "Click again within 8 seconds to confirm reset"
         : "Restores all Bedwars tab settings and HUD layouts to defaults";
-    g_guiFont.drawString(cx, cy + 18.0f, desc,
-                         applyAlpha(resetArmedAt != 0 ? 0xFFFF7777 : 0xFFA0A0A5, alpha), 0.40f);
+    drawSearchText(cx, cardDescY(cy - 10.0f), desc,
+                         applyAlpha(resetArmedAt != 0 ? 0xFFFF7777 : 0xFFA0A0A5, alpha), kCardDescScale);
 
     const float btnW = 80.0f;
     const float btnH = 26.0f;
@@ -530,7 +536,7 @@ void renderBedwars(TabCtx &ctx) {
 
     const char *btnText = resetArmedAt != 0 ? "Confirm" : "Reset";
     const float textW = g_guiFont.getStringWidth(btnText) * (0.42f / 0.5f);
-    g_guiFont.drawString(btnX + (btnW - textW) * 0.5f, btnY + 6.0f, btnText,
+    drawSearchText(btnX + (btnW - textW) * 0.5f, textY(btnY, btnH, 0.42f), btnText,
                          applyAlpha(resetArmedAt != 0 ? 0xFFFF5555 : 0xFFFFFFFF, alpha), 0.42f);
 
     if (clickEvent && (hBtn || hCard)) {
@@ -545,7 +551,7 @@ void renderBedwars(TabCtx &ctx) {
         resetArmedAt = now;
       }
     }
-    cy += 75.0f;
+    cy += kCardTopH + kCardGap;
   }
 
   if (s_moduleSearch.empty()) {

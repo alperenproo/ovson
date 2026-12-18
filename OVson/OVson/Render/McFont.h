@@ -153,7 +153,7 @@ struct McFont {
     initDefaults();
 
     jclass mcCls = lc->GetClass("net.minecraft.client.Minecraft");
-    if (!mcCls) mcCls = env->FindClass("ave");
+    if (!mcCls) mcCls = (Remap::active() ? nullptr : env->FindClass("ave"));
     if (env->ExceptionCheck()) env->ExceptionClear();
     if (!mcCls) return;
 
@@ -179,7 +179,7 @@ struct McFont {
     const char *frSigs[] = {"Lnet/minecraft/client/gui/FontRenderer;", "Lavn;"};
     for (const char *fn : frNames) {
       for (const char *fs : frSigs) {
-        jfieldID fid = env->GetFieldID(mcCls, fn, fs);
+        jfieldID fid = Remap::fieldID(env, mcCls, fn, fs);
         if (fid) {
           jobject testFr = env->GetObjectField(mc, fid);
           if (testFr) {
@@ -331,7 +331,7 @@ struct McFont {
             if (m_bind) {
               GLint prevTex = 0;
               glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
-              glBindTexture(GL_TEXTURE_2D, 0); // Force GlStateManager to dirty its texture binding
+              glBindTexture(GL_TEXTURE_2D, 0);
               env->CallVoidMethod(tm, m_bind, loc);
               if (env->ExceptionCheck()) {
                 env->ExceptionClear();

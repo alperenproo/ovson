@@ -2,6 +2,7 @@
 #include "../Java.h"
 #include "../Logic/BlockHitAudio.h"
 #include "../Render/NotificationManager.h"
+#include "../Utils/Json.h"
 #include "../Utils/Logger.h"
 #include "StatColors.h"
 #include <algorithm>
@@ -11,6 +12,9 @@
 #include <jni.h>
 #include <shlobj.h>
 #include <string>
+#include <type_traits>
+#include <variant>
+#include <vector>
 #include <windows.h>
 
 static std::string g_configPath;
@@ -20,6 +24,19 @@ static bool g_tabEnabled = true;
 static std::string g_tabDisplayMode = "fkdr";
 static bool g_tabSortDescending = true;
 static std::string g_sortMode = "Team";
+// Stats overlay (GUI table) appearance + persisted on/off state
+static bool g_ovEnabled = true;
+static float g_ovOpacity = 0.93f;
+static float g_ovScale = 1.0f;
+static bool g_ovCompact = false;
+static float g_ovPosX = -1.0f;  // -1 = default (centred)
+static float g_ovPosY = -1.0f;
+// ClickGUI interface scale (0.8 - 1.5)
+static float g_clickGuiScale = 1.0f;
+// Interface font family (see FontRenderer::setFace)
+static std::string g_uiFont = "Outfit";
+static bool g_clickGuiBgGlow = true;
+static DWORD g_clickGuiBgColor = 0;  // 0 = default palette
 static bool g_ovShowStar = true, g_ovShowFk = true, g_ovShowFkdr = true,
             g_ovShowWins = true, g_ovShowWlr = true, g_ovShowWs = true;
 static bool g_ovShowKills = false, g_ovShowKdr = false, g_ovShowBeds = false,
@@ -35,7 +52,6 @@ static bool g_proShowKills = true, g_proShowKdr = true, g_proShowBeds = true,
             g_proShowHp = true;
 
 static bool g_debugging = false;
-static bool g_bedDefenseEnabled = false;
 static int g_clickGuiKey = 45; // INSERT
 static bool g_clickGuiOn = true;
 static int g_uninjectKey = 35; // END
@@ -51,12 +67,18 @@ static bool g_chromaEnabled = false;
 static float g_chromaSpeed = 30.0f;
 static bool g_motionBlurEnabled = false;
 static float g_motionBlurAmount = 0.5f;
+static int g_motionBlurMode = 0;        // 0 camera, 1 trail, 2 both
+static int g_motionBlurQuality = 1;     // camera samples: 0 low, 1 medium, 2 high
+static int g_motionBlurTrailBlend = 0;  // phosphor: 0 smooth, 1 bright, 2 soft
+static bool g_motionBlurKeepHandSharp = true;
+static float g_motionBlurHandAmount = 0.5f;
 static bool g_teamColoredHitboxesEnabled = false;
 static bool g_teamHitboxesFilled = false;
 static bool g_nickRollLogAllEnabled = false;
 static bool g_muteOwnStepsEnabled = false;
 static bool g_bowDistanceEnabled = false;
 static bool g_preventBowDropEnabled = false;
+static bool g_steadyShopClicksEnabled = false;
 static bool g_mojangCapeEnabled = false;
 static int g_mojangCapeStyle = 0;
 static bool g_mojangCapeOnlyNicked = true;
@@ -65,10 +87,8 @@ static bool g_ircDing = true;
 static bool g_ircMuted = false;
 static bool g_ircAppearOffline = false;
 static std::string g_ircServerUrl = "wss://ovson-irc.onrender.com";
-static std::string g_ircSecretKey = "ovson_secure_irc_2026_salt";
 static std::string g_ircRanksUrl = "https://gist.githubusercontent.com/alperenproo/012f083bed574d5e5690fe32c920cf44/raw/ranks.json";
 static bool g_nameTagsEnabled = true;
-static float g_nameTagHeight = 2.4f;
 
 static bool g_muteTagAlertsEnabled = false;
 static bool g_muteSelfTagAlertsEnabled = false;
@@ -198,6 +218,7 @@ static unsigned long g_mediaOverlayTextColor = 0xFFFFFF;
 static float g_mediaOverlayOpacity = 0.88f;
 static float g_mediaOverlayCorner = 10.0f;
 static bool g_mediaOverlayArt = true;
+static bool g_mediaOverlayAlbumColors = true;
 static int g_nickRollRerollDelayMs = 600;
 static int g_nickRollRerollCap = 300;
 static std::string g_nickRollTargetWord;
@@ -211,7 +232,19 @@ static bool g_anticheatEagleEnabled = true;
 static bool g_anticheatScaffoldEnabled = true;
 static bool g_anticheatCheckSelfEnabled = true;
 static int g_anticheatVl = 5;
+// per check; 0 = use anticheatVl
+static int g_anticheatVlNoSlow = 0;
+static int g_anticheatVlAutoBlock = 0;
+static int g_anticheatVlEagle = 0;
+static int g_anticheatVlScaffold = 0;
 static int g_anticheatCooldownSec = 4;
+static bool g_fpsBoostEnabled = false;
+static bool g_fpsBoostEntityCull = true;
+static float g_fpsBoostEntityDistance = 48.0f;
+static bool g_fpsBoostTileCull = true;
+static float g_fpsBoostTileDistance = 32.0f;
+static bool g_fpsBoostOcclusion = true;
+static bool g_fpsBoostOcclusionPlayers = false;
 static float g_techX = 0.8f;
 static float g_techY = 0.02f;
 static bool g_commandsEnabled = true;
@@ -226,6 +259,8 @@ static float g_betterTabY = -1.0f;
 static float g_betterTabScale = 1.0f;
 static DWORD g_betterTabBgColor = 0x000000;
 static float g_betterTabBgAlpha = 0.5f;
+static bool g_betterTabTitleEnabled = true;
+static std::string g_betterTabTitle = "OVSON OVERLAY - PLAYING BEDWARS ON HYPIXEL.NET";
 static bool g_keylessMode = false;
 static std::string g_commandPrefix = ".";
 static std::string g_auroraApiKey = "";
@@ -236,11 +271,9 @@ static HMODULE g_hModule = nullptr;
 
 static bool g_debugGlobal = false;
 static bool g_debugGameDetection = false;
-static bool g_debugBedDetection = false;
 static bool g_debugUrchin = false;
 static bool g_debugSeraph = false;
 static bool g_debugGUI = false;
-static bool g_debugBedDefense = false;
 static bool g_debugGeneral = false;
 
 static std::atomic<bool> g_savePending = false;
@@ -261,22 +294,6 @@ static std::string getConfigDir() { return Config::getDataDirectory(); }
 
 static std::string getConfigPath() { return getConfigDir() + "\\config.json"; }
 
-static bool parseJsonLine(const std::string &line, const char *key,
-                          std::string &out) {
-  std::string pat = std::string("\"") + key + "\"";
-  size_t k = line.find(pat);
-  if (k == std::string::npos)
-    return false;
-  size_t q1 = line.find('"', k + pat.size());
-  if (q1 == std::string::npos)
-    return false;
-  size_t q2 = line.find('"', q1 + 1);
-  if (q2 == std::string::npos)
-    return false;
-  out = line.substr(q1 + 1, q2 - (q1 + 1));
-  return true;
-}
-
 static std::string sanitizeNickRollTargetWord(const std::string &value) {
   std::string sanitized;
   sanitized.reserve(value.size() < 16U ? value.size() : 16U);
@@ -292,72 +309,327 @@ static std::string sanitizeNickRollTargetWord(const std::string &value) {
   return sanitized;
 }
 
-static bool parseJsonInt(const std::string &all, const char *key, int &out) {
-  std::string pat = std::string("\"") + key + "\"";
-  size_t k = all.find(pat);
-  if (k == std::string::npos)
-    return false;
-  size_t colon = all.find(':', k);
-  if (colon == std::string::npos)
-    return false;
-  size_t start = all.find_first_of("0123456789-", colon);
-  if (start == std::string::npos)
-    return false;
-  size_t end = all.find_first_not_of("0123456789-", start);
-  out = atoi(all.substr(start, end - start).c_str());
-  return true;
-}
 
-static bool parseJsonBool(const std::string &all, const char *key, bool &out) {
-  std::string pat = std::string("\"") + key + "\"";
-  size_t k = all.find(pat);
-  if (k == std::string::npos)
-    return false;
-  size_t colon = all.find(':', k);
-  if (colon == std::string::npos)
-    return false;
-  size_t t = all.find("true", colon);
-  size_t f = all.find("false", colon);
-  if (t != std::string::npos && (f == std::string::npos || t < f)) {
-    out = true;
-    return true;
+constexpr int kConfigVersion = 2;
+
+static Json::Value readLegacyConfig(const std::string &text) {
+  Json::Value out = Json::Value::object();
+  size_t pos = 0;
+  const size_t n = text.size();
+  while (pos < n) {
+    size_t k0 = text.find('"', pos);
+    if (k0 == std::string::npos) break;
+    size_t k1 = text.find('"', k0 + 1);
+    if (k1 == std::string::npos) break;
+    std::string key = text.substr(k0 + 1, k1 - k0 - 1);
+    size_t p = k1 + 1;
+    while (p < n && (text[p] == ' ' || text[p] == '\t')) ++p;
+    if (p >= n || text[p] != ':') {
+      pos = k1 + 1;
+      continue;
+    }
+    ++p;
+    while (p < n && (text[p] == ' ' || text[p] == '\t')) ++p;
+    if (p < n && text[p] == '"') {
+      size_t v1 = text.find('"', p + 1);
+      if (v1 == std::string::npos) break;
+      if (!out.contains(key)) out[key] = text.substr(p + 1, v1 - p - 1);
+      pos = v1 + 1;
+      continue;
+    }
+    size_t v1 = text.find_first_of(",}\r\n", p);
+    if (v1 == std::string::npos) v1 = n;
+    std::string token = text.substr(p, v1 - p);
+    while (!token.empty() && (token.back() == ' ' || token.back() == '\t')) token.pop_back();
+    if (!out.contains(key)) {
+      if (token == "true" || token == "false") {
+        out[key] = token == "true";
+      } else if (!token.empty()) {
+        char *end = nullptr;
+        const double d = std::strtod(token.c_str(), &end);
+        if (end && *end == '\0') {
+          if (token.find_first_of(".eE") == std::string::npos && d >= -9.0e15 && d <= 9.0e15)
+            out[key] = (long long)d;
+          else
+            out[key] = d;
+        }
+      }
+    }
+    pos = v1;
   }
-  if (f != std::string::npos) {
-    out = false;
-    return true;
-  }
-  return false;
+  return out;
 }
 
-static bool parseJsonFloat(const std::string &all, const char *key,
-                           float &out) {
-  std::string pat = std::string("\"") + key + "\"";
-  size_t k = all.find(pat);
-  if (k == std::string::npos)
-    return false;
-  size_t colon = all.find(':', k);
-  if (colon == std::string::npos)
-    return false;
-  size_t start = all.find_first_of("-0123456789.", colon);
-  if (start == std::string::npos)
-    return false;
-  out = (float)std::atof(all.c_str() + start);
-  return true;
+static Json::Value loadConfigDocument(const std::string &text) {
+  auto doc = Json::parse(text);
+  int version = 0;
+  if (doc && doc->is_object() && Json::getInt(&*doc, "configVersion", version) &&
+      version >= kConfigVersion)
+    return std::move(*doc);
+  return readLegacyConfig(text);
 }
 
-static bool parseJsonUInt(const std::string &all, const char *key, DWORD &out) {
-  std::string pat = std::string("\"") + key + "\"";
-  size_t k = all.find(pat);
-  if (k == std::string::npos)
-    return false;
-  size_t colon = all.find(':', k);
-  if (colon == std::string::npos)
-    return false;
-  size_t start = all.find_first_of("0123456789", colon);
-  if (start == std::string::npos)
-    return false;
-  out = (DWORD)std::strtoul(all.c_str() + start, nullptr, 10);
-  return true;
+namespace {
+struct Setting {
+  const char *key;
+  std::variant<bool *, int *, DWORD *, float *, std::string *> ptr;
+  std::variant<std::monostate, bool, int, DWORD, float, std::string> fallback;
+};
+
+template <class T, class D> Setting def(const char *key, T *p, D d) {
+  return {key, p, T(d)};
+}
+template <class T> Setting keep(const char *key, T *p) {
+  return {key, p, std::monostate{}};
+}
+
+const std::vector<Setting> &settingsTable() {
+  static const std::vector<Setting> table = {
+      def("apiKey", &g_apiKey, ""),
+      def("overlayMode", &g_overlayMode, "chat"),
+      def("tabEnabled", &g_tabEnabled, false),
+      def("debugging", &g_debugging, false),
+      def("clickGuiKey", &g_clickGuiKey, 45),
+      def("clickGuiOn", &g_clickGuiOn, true),
+      def("uninjectKey", &g_uninjectKey, 35),
+      def("uninjectKeyEnabled", &g_uninjectKeyEnabled, true),
+      def("notificationsEnabled", &g_notificationsEnabled, true),
+      def("autoGGEnabled", &g_autoGGEnabled, true),
+      def("autoGGMessage", &g_autoGGMessage, "gg"),
+      def("themeColor", &g_themeColor, 0xFF3D6EF5),
+      def("chromaEnabled", &g_chromaEnabled, false),
+      def("chromaSpeed", &g_chromaSpeed, 30.0f),
+      def("motionBlurEnabled", &g_motionBlurEnabled, false),
+      def("motionBlurAmount", &g_motionBlurAmount, 0.5f),
+      def("motionBlurMode", &g_motionBlurMode, 0),
+      def("motionBlurQuality", &g_motionBlurQuality, 1),
+      def("motionBlurTrailBlend", &g_motionBlurTrailBlend, 0),
+      def("motionBlurKeepHandSharp", &g_motionBlurKeepHandSharp, true),
+      def("motionBlurHandAmount", &g_motionBlurHandAmount, 0.5f),
+      def("teamColoredHitboxesEnabled", &g_teamColoredHitboxesEnabled, false),
+      def("teamHitboxesFilled", &g_teamHitboxesFilled, false),
+      def("nickRollLogAllEnabled", &g_nickRollLogAllEnabled, false),
+      def("muteOwnStepsEnabled", &g_muteOwnStepsEnabled, false),
+      def("bowDistanceEnabled", &g_bowDistanceEnabled, false),
+      def("preventBowDropEnabled", &g_preventBowDropEnabled, false),
+      def("steadyShopClicksEnabled", &g_steadyShopClicksEnabled, false),
+      def("mojangCapeEnabled", &g_mojangCapeEnabled, false),
+      def("mojangCapeStyle", &g_mojangCapeStyle, 0),
+      def("mojangCapeOnlyNicked", &g_mojangCapeOnlyNicked, true),
+      def("ircEnabled", &g_ircEnabled, true),
+      def("ircDing", &g_ircDing, true),
+      def("ircMuted", &g_ircMuted, false),
+      def("ircAppearOffline", &g_ircAppearOffline, false),
+      keep("ircServerUrl", &g_ircServerUrl),
+      def("nameTagsEnabled", &g_nameTagsEnabled, true),
+      def("urchinEnabled", &g_urchinEnabled, false),
+      def("urchinApiKey", &g_urchinApiKey, ""),
+      def("seraphEnabled", &g_seraphEnabled, false),
+      def("seraphApiKey", &g_seraphApiKey, ""),
+      def("tagsEnabled", &g_tagsEnabled, false),
+      def("activeTagService", &g_activeTagService, "Urchin"),
+      def("muteTagAlertsEnabled", &g_muteTagAlertsEnabled, false),
+      def("muteSelfTagAlertsEnabled", &g_muteSelfTagAlertsEnabled, false),
+      def("muteTeamTagAlertsEnabled", &g_muteTeamTagAlertsEnabled, false),
+      def("clickGuiTheme", &g_clickGuiTheme, "Solid"),
+      keep("clickGuiLayout", &g_clickGuiLayout),
+      def("clickGuiX", &g_clickGuiX, 100.0f),
+      def("clickGuiY", &g_clickGuiY, 100.0f),
+      def("clickGuiWidth", &g_clickGuiWidth, 920.0f),
+      def("clickGuiHeight", &g_clickGuiHeight, 600.0f),
+      keep("layoutBData", &g_layoutBData),
+      keep("bedwarsSettingsData", &g_bedwarsSettingsData),
+      def("liquidGlassWiggle", &g_liquidGlassWiggle, true),
+      def("liquidGlassGlow", &g_liquidGlassGlow, true),
+      def("liquidGlassRefractStrength", &g_liquidGlassRefractStrength, 0.7f),
+      def("liquidGlassEdgeWidth", &g_liquidGlassEdgeWidth, 0.6f),
+      def("liquidGlassCardEdgeWidth", &g_liquidGlassCardEdgeWidth, 0.6f),
+      def("liquidGlassDarkness", &g_liquidGlassDarkness, 0.58f),
+      def("chatBypasserEnabled", &g_chatBypasserEnabled, false),
+      def("chatStatsEnabled", &g_chatStatsEnabled, true),
+      def("chatStatsFormat", &g_chatStatsFormat, "fkdr"),
+      def("chatStatsStyle", &g_chatStatsStyle, "Parentheses"),
+      def("debugGlobal", &g_debugGlobal, false),
+      def("debugGameDetection", &g_debugGameDetection, false),
+      def("debugUrchin", &g_debugUrchin, false),
+      def("debugSeraph", &g_debugSeraph, false),
+      def("debugGUI", &g_debugGUI, false),
+      def("debugGeneral", &g_debugGeneral, false),
+      def("discordRpcEnabled", &g_discordRpcEnabled, true),
+      def("discordAppId", &g_discordAppId, "1467865675262329019"),
+      def("spoofIp", &g_spoofIp, ""),
+      def("tabDisplayMode", &g_tabDisplayMode, "fkdr"),
+      def("tabSortDescending", &g_tabSortDescending, true),
+      def("nickedBypass", &g_nickedBypass, true),
+      def("rawMouseFixEnabled", &g_rawMouseFixEnabled, false),
+      def("blockHitSoundEnabled", &g_blockHitSoundEnabled, BlockHitAudio::kDefaultFeatureEnabled),
+      def("blockHitSoundDebugEnabled", &g_blockHitSoundDebugEnabled, BlockHitAudio::kDefaultDebugLoggingEnabled),
+      def("blockHitSoundVolume", &g_blockHitSoundVolume, BlockHitAudio::kDefaultVolumePercent),
+      def("nickScoreThreshold", &g_nickScoreThreshold, 70),
+      def("nickRollEnabled", &g_nickRollEnabled, true),
+      def("nickScorePingEnabled", &g_nickScorePingEnabled, true),
+      def("nickScoreAlertEveryEnabled", &g_nickScoreAlertEveryEnabled, true),
+      def("nickRollAutoRerollEnabled", &g_nickRollAutoRerollEnabled, false),
+      def("nickRollRerollDelayMs", &g_nickRollRerollDelayMs, 600),
+      def("nickRollRerollCap", &g_nickRollRerollCap, 300),
+      def("nickRollToggleKey", &g_nickRollToggleKey, 0x24),
+      def("nickRollLimboRecoveryEnabled", &g_nickRollLimboRecoveryEnabled, true),
+      def("nickRollLobbySwapInterval", &g_nickRollLobbySwapInterval, 25),
+      def("blockHitWaitForServer", &g_blockHitWaitForServer, true),
+      def("mediaOverlayEnabled", &g_mediaOverlayEnabled, false),
+      def("mediaOverlayX", &g_mediaOverlayX, 0.015f),
+      def("mediaOverlayY", &g_mediaOverlayY, 0.80f),
+      def("mediaOverlayScale", &g_mediaOverlayScale, 1.0f),
+      def("mediaOverlayLayout", &g_mediaOverlayLayout, 0),
+      def("mediaOverlayOpacity", &g_mediaOverlayOpacity, 0.88f),
+      def("mediaOverlayCorner", &g_mediaOverlayCorner, 10.0f),
+      def("mediaOverlayArt", &g_mediaOverlayArt, true),
+      def("mediaOverlayAlbumColors", &g_mediaOverlayAlbumColors, true),
+      def("sortMode", &g_sortMode, "Team"),
+      def("ovEnabled", &g_ovEnabled, true),
+      keep("ovShowStar", &g_ovShowStar),
+      keep("ovShowKills", &g_ovShowKills),
+      keep("proShowStar", &g_proShowStar),
+      keep("proShowKills", &g_proShowKills),
+      def("techEnabled", &g_techEnabled, false),
+      def("techX", &g_techX, 0.8f),
+      def("techY", &g_techY, 0.02f),
+      def("commandsEnabled", &g_commandsEnabled, true),
+      def("teamReportEnabled", &g_teamReportEnabled, false),
+      def("teamReportChannel", &g_teamReportChannel, "/pc"),
+      def("preGameChatStatsEnabled", &g_preGameChatStatsEnabled, true),
+      def("lobbyMentionStatsEnabled", &g_lobbyMentionStatsEnabled, true),
+      def("smartChatBypassEnabled", &g_smartChatBypassEnabled, false),
+      def("betterTabModeEnabled", &g_betterTabModeEnabled, false),
+      def("betterTabX", &g_betterTabX, -1.0f),
+      def("betterTabY", &g_betterTabY, -1.0f),
+      def("betterTabScale", &g_betterTabScale, 1.0f),
+      def("betterTabBgColor", &g_betterTabBgColor, 0x000000),
+      def("betterTabBgAlpha", &g_betterTabBgAlpha, 0.5f),
+      def("betterTabTitleEnabled", &g_betterTabTitleEnabled, true),
+      def("betterTabTitle", &g_betterTabTitle, "OVSON OVERLAY - PLAYING BEDWARS ON HYPIXEL.NET"),
+      def("commandPrefix", &g_commandPrefix, "."),
+      def("auroraApiKey", &g_auroraApiKey, ""),
+      def("numberDenickerEnabled", &g_numberDenickerEnabled, false),
+      def("pingDisplayMode", &g_pingDisplayMode, 0),
+      def("anticheatEnabled", &g_anticheatEnabled, true),
+      def("anticheatNoSlowEnabled", &g_anticheatNoSlowEnabled, true),
+      def("anticheatAutoBlockEnabled", &g_anticheatAutoBlockEnabled, true),
+      def("anticheatEagleEnabled", &g_anticheatEagleEnabled, true),
+      def("anticheatScaffoldEnabled", &g_anticheatScaffoldEnabled, true),
+      def("anticheatCheckSelfEnabled", &g_anticheatCheckSelfEnabled, true),
+      def("anticheatVl", &g_anticheatVl, 5),
+      def("anticheatVlNoSlow", &g_anticheatVlNoSlow, 0),
+      def("anticheatVlAutoBlock", &g_anticheatVlAutoBlock, 0),
+      def("anticheatVlEagle", &g_anticheatVlEagle, 0),
+      def("anticheatVlScaffold", &g_anticheatVlScaffold, 0),
+      def("anticheatCooldownSec", &g_anticheatCooldownSec, 4),
+      def("fpsBoostEnabled", &g_fpsBoostEnabled, false),
+      def("fpsBoostEntityCull", &g_fpsBoostEntityCull, true),
+      def("fpsBoostEntityDistance", &g_fpsBoostEntityDistance, 48.0f),
+      def("fpsBoostTileCull", &g_fpsBoostTileCull, true),
+      def("fpsBoostTileDistance", &g_fpsBoostTileDistance, 32.0f),
+      def("fpsBoostOcclusion", &g_fpsBoostOcclusion, true),
+      def("fpsBoostOcclusionPlayers", &g_fpsBoostOcclusionPlayers, false),
+      def("lunarLogPath", &g_lunarLogPath, ""),
+      def("badlionLogPath", &g_badlionLogPath, ""),
+      def("legacyBadlionLogPath", &g_legacyBadlionLogPath, ""),
+      keep("ovShowFk", &g_ovShowFk),
+      keep("ovShowFkdr", &g_ovShowFkdr),
+      keep("ovShowWins", &g_ovShowWins),
+      keep("ovShowWlr", &g_ovShowWlr),
+      keep("ovShowWs", &g_ovShowWs),
+      keep("ovShowKdr", &g_ovShowKdr),
+      keep("ovShowBeds", &g_ovShowBeds),
+      keep("ovShowBlr", &g_ovShowBlr),
+      keep("ovShowPing", &g_ovShowPing),
+      keep("ovShowTags", &g_ovShowTags),
+      keep("proShowFk", &g_proShowFk),
+      keep("proShowFkdr", &g_proShowFkdr),
+      keep("proShowWins", &g_proShowWins),
+      keep("proShowWlr", &g_proShowWlr),
+      keep("proShowWs", &g_proShowWs),
+      keep("proShowKdr", &g_proShowKdr),
+      keep("proShowBeds", &g_proShowBeds),
+      keep("proShowBlr", &g_proShowBlr),
+      keep("proShowPing", &g_proShowPing),
+      keep("proShowTags", &g_proShowTags),
+      keep("proShowHp", &g_proShowHp),
+      def("ovOpacity", &g_ovOpacity, 0.93f),
+      def("ovScale", &g_ovScale, 1.0f),
+      def("ovCompact", &g_ovCompact, false),
+      def("ovPosX", &g_ovPosX, -1.0f),
+      def("ovPosY", &g_ovPosY, -1.0f),
+      def("clickGuiScale", &g_clickGuiScale, 1.0f),
+      def("clickGuiBgGlow", &g_clickGuiBgGlow, true),
+      def("clickGuiBgColor", &g_clickGuiBgColor, 0),
+  };
+  return table;
+}
+
+void readSetting(const Json::Value *doc, const Setting &s) {
+  std::visit(
+      [&](auto *p) {
+        using T = std::remove_pointer_t<decltype(p)>;
+        const Json::Value *v = Json::member(doc, s.key);
+        bool ok = false;
+        if constexpr (std::is_same_v<T, bool>) {
+          ok = Json::asBool(v, *p);
+        } else if constexpr (std::is_same_v<T, int>) {
+          ok = Json::asInt(v, *p);
+        } else if constexpr (std::is_same_v<T, DWORD>) {
+          long long x = 0;
+          ok = Json::asInt64(v, x);
+          if (ok) *p = (DWORD)x;
+        } else if constexpr (std::is_same_v<T, float>) {
+          double d = 0.0;
+          ok = Json::asDouble(v, d);
+          if (ok) *p = (float)d;
+        } else {
+          ok = Json::asString(v, *p);
+        }
+        if (!ok && !std::holds_alternative<std::monostate>(s.fallback))
+          *p = std::get<T>(s.fallback);
+      },
+      s.ptr);
+}
+
+double tidy(float f) {
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), "%.6g", (double)f);
+  return std::strtod(buf, nullptr);
+}
+
+void writeSetting(Json::Value &out, const Setting &s) {
+  std::visit(
+      [&](auto *p) {
+        using T = std::remove_pointer_t<decltype(p)>;
+        if constexpr (std::is_same_v<T, float>)
+          out[s.key] = tidy(*p);
+        else
+          out[s.key] = *p;
+      },
+      s.ptr);
+}
+}  // namespace
+
+static Json::Value buildConfigJson() {
+  Json::Value out = Json::Value::object();
+  out["configVersion"] = kConfigVersion;
+  for (const Setting &s : settingsTable()) writeSetting(out, s);
+  // checked / encoded on load (see Config::initialize)
+  out["mutedTagPlayers"] = serializeMutedTagPlayers();
+  out["nameTagStats"] = serializeNameTagStats();
+  out["ircRanksUrl"] = g_ircRanksUrl;
+  out["blockHitSoundSource"] = g_blockHitSoundSource;
+  out["blockHitSoundFilename"] = g_blockHitSoundFilename;
+  out["mediaOverlayBgColor"] = (unsigned long long)g_mediaOverlayBgColor;
+  out["mediaOverlayAccentColor"] = (unsigned long long)g_mediaOverlayAccentColor;
+  out["mediaOverlayTextColor"] = (unsigned long long)g_mediaOverlayTextColor;
+  out["nickRollTargetWord"] = g_nickRollTargetWord;
+  out["keylessMode"] = g_keylessMode;
+  out["uiFont"] = g_uiFont;
+  return out;
 }
 
 bool Config::initialize(HMODULE self) {
@@ -378,338 +650,79 @@ bool Config::initialize(HMODULE self) {
   while (fgets(buf, sizeof(buf), f))
     all += buf;
   fclose(f);
+  const Json::Value document = loadConfigDocument(all);
+  const Json::Value *doc = &document;
+  for (const Setting &s : settingsTable())
+    readSetting(doc, s);
+
   std::string val;
-  if (parseJsonLine(all, "apiKey", val))
-    g_apiKey = val;
-  else
-    g_apiKey.clear();
-  if (parseJsonLine(all, "overlayMode", val))
-    g_overlayMode = val;
-  else
-    g_overlayMode = "chat";
 
-  if (!parseJsonBool(all, "tabEnabled", g_tabEnabled))
-    g_tabEnabled = false;
-
-  if (parseJsonLine(all, "tabDisplayMode", val))
-    g_tabDisplayMode = val;
-  else
-    g_tabDisplayMode = "fkdr";
-
-  if (parseJsonLine(all, "spoofIp", val))
-    g_spoofIp = val;
-  else
-    g_spoofIp = "";
-
-  if (!parseJsonBool(all, "tabSortDescending", g_tabSortDescending))
-    g_tabSortDescending = true;
-
-  if (!parseJsonBool(all, "muteTagAlertsEnabled", g_muteTagAlertsEnabled))
-    g_muteTagAlertsEnabled = false;
-
-  if (!parseJsonBool(all, "muteSelfTagAlertsEnabled", g_muteSelfTagAlertsEnabled))
-    g_muteSelfTagAlertsEnabled = false;
-  if (!parseJsonBool(all, "muteTeamTagAlertsEnabled", g_muteTeamTagAlertsEnabled))
-    g_muteTeamTagAlertsEnabled = false;
-
-  if (parseJsonLine(all, "mutedTagPlayers", val))
+  if (Json::getString(doc, "mutedTagPlayers", val))
     parseMutedTagPlayers(val);
   else
     g_mutedTagPlayers.clear();
 
-  if (!parseJsonBool(all, "debugging", g_debugging))
-    g_debugging = false;
-
-  if (!parseJsonBool(all, "bedDefenseEnabled", g_bedDefenseEnabled))
-    g_bedDefenseEnabled = false;
-
-  if (!parseJsonInt(all, "clickGuiKey", g_clickGuiKey))
-    g_clickGuiKey = 45;
-
-  if (!parseJsonBool(all, "clickGuiOn", g_clickGuiOn))
-    g_clickGuiOn = true;
-
-  if (!parseJsonInt(all, "uninjectKey", g_uninjectKey))
-    g_uninjectKey = 35;
-
-  if (!parseJsonBool(all, "uninjectKeyEnabled", g_uninjectKeyEnabled))
-    g_uninjectKeyEnabled = true;
-
-  if (!parseJsonBool(all, "notificationsEnabled", g_notificationsEnabled))
-    g_notificationsEnabled = true;
-
-  if (!parseJsonBool(all, "autoGGEnabled", g_autoGGEnabled))
-    g_autoGGEnabled = true;
-
-  if (parseJsonLine(all, "autoGGMessage", val))
-    g_autoGGMessage = val;
-  else
-    g_autoGGMessage = "gg";
-
-  if (parseJsonLine(all, "lunarLogPath", val))
-    g_lunarLogPath = val;
-  else
-    g_lunarLogPath = "";
-
-  if (parseJsonLine(all, "badlionLogPath", val))
-    g_badlionLogPath = val;
-  else
-    g_badlionLogPath = "";
-
-  if (parseJsonLine(all, "legacyBadlionLogPath", val))
-    g_legacyBadlionLogPath = val;
-  else
-    g_legacyBadlionLogPath = "";
-
-  if (!parseJsonUInt(all, "themeColor", g_themeColor))
-    g_themeColor = 0xFF3D6EF5;
-
-  if (!parseJsonBool(all, "chromaEnabled", g_chromaEnabled))
-    g_chromaEnabled = false;
-  if (!parseJsonFloat(all, "chromaSpeed", g_chromaSpeed))
-    g_chromaSpeed = 30.0f;
-
-  if (!parseJsonBool(all, "motionBlurEnabled", g_motionBlurEnabled))
-    g_motionBlurEnabled = false;
-
-  if (!parseJsonFloat(all, "motionBlurAmount", g_motionBlurAmount))
-    g_motionBlurAmount = 0.5f;
-
-  if (!parseJsonBool(all, "teamColoredHitboxesEnabled", g_teamColoredHitboxesEnabled))
-    g_teamColoredHitboxesEnabled = false;
-
-  if (!parseJsonBool(all, "teamHitboxesFilled", g_teamHitboxesFilled))
-    g_teamHitboxesFilled = false;
-
-  if (!parseJsonBool(all, "nickRollLogAllEnabled", g_nickRollLogAllEnabled))
-    g_nickRollLogAllEnabled = false;
-
-  if (!parseJsonBool(all, "muteOwnStepsEnabled", g_muteOwnStepsEnabled))
-    g_muteOwnStepsEnabled = false;
-
-  if (!parseJsonBool(all, "bowDistanceEnabled", g_bowDistanceEnabled))
-    g_bowDistanceEnabled = false;
-
-  if (!parseJsonBool(all, "preventBowDropEnabled", g_preventBowDropEnabled))
-    g_preventBowDropEnabled = false;
-
-  if (!parseJsonBool(all, "mojangCapeEnabled", g_mojangCapeEnabled))
-    g_mojangCapeEnabled = false;
-
-  if (!parseJsonInt(all, "mojangCapeStyle", g_mojangCapeStyle))
-    g_mojangCapeStyle = 0;
-
-  if (!parseJsonBool(all, "mojangCapeOnlyNicked", g_mojangCapeOnlyNicked))
-    g_mojangCapeOnlyNicked = true;
-
-  if (!parseJsonBool(all, "nameTagsEnabled", g_nameTagsEnabled))
-    g_nameTagsEnabled = true;
-
-  if (!parseJsonFloat(all, "nameTagHeight", g_nameTagHeight))
-    g_nameTagHeight = 2.4f;
-
   {
     std::string ntStats;
-    if (parseJsonLine(all, "nameTagStats", ntStats))
+    if (Json::getString(doc, "nameTagStats", ntStats))
       parseNameTagStats(ntStats);
   }
 
-  if (!parseJsonBool(all, "ircEnabled", g_ircEnabled))
-    g_ircEnabled = true;
-  if (!parseJsonBool(all, "ircDing", g_ircDing))
-    g_ircDing = true;
-  if (!parseJsonBool(all, "ircMuted", g_ircMuted))
-    g_ircMuted = false;
-  if (!parseJsonBool(all, "ircAppearOffline", g_ircAppearOffline))
-    g_ircAppearOffline = false;
-  if (parseJsonLine(all, "ircServerUrl", val))
-    g_ircServerUrl = val;
-  if (parseJsonLine(all, "ircSecretKey", val))
-    g_ircSecretKey = val;
-  if (parseJsonLine(all, "ircRanksUrl", val) && !val.empty() && val.find("ovson/ranks") == std::string::npos)
+  if (Json::getString(doc, "ircRanksUrl", val) && !val.empty() && val.find("ovson/ranks") == std::string::npos)
     g_ircRanksUrl = val;
   else
     g_ircRanksUrl = "https://gist.githubusercontent.com/alperenproo/012f083bed574d5e5690fe32c920cf44/raw/ranks.json";
 
-  if (!parseJsonBool(all, "urchinEnabled", g_urchinEnabled))
-    g_urchinEnabled = false;
-
-  if (parseJsonLine(all, "urchinApiKey", val))
-    g_urchinApiKey = val;
-  else
-    g_urchinApiKey = "";
-
-  if (!parseJsonBool(all, "seraphEnabled", g_seraphEnabled))
-    g_seraphEnabled = false;
-
-  if (parseJsonLine(all, "seraphApiKey", val))
-    g_seraphApiKey = val;
-  else
-    g_seraphApiKey = "";
-
-  if (!parseJsonBool(all, "numberDenickerEnabled", g_numberDenickerEnabled))
-    g_numberDenickerEnabled = false;
-
-  if (!parseJsonInt(all, "pingDisplayMode", g_pingDisplayMode))
-    g_pingDisplayMode = 0;
-
-  if (parseJsonLine(all, "auroraApiKey", val))
-    g_auroraApiKey = val;
-  else
-    g_auroraApiKey = "";
-
-  if (!parseJsonBool(all, "tagsEnabled", g_tagsEnabled))
-    g_tagsEnabled = false;
-
-  if (parseJsonLine(all, "activeTagService", val))
-    g_activeTagService = val;
-  else
-    g_activeTagService = "Urchin";
-
-  if (parseJsonLine(all, "clickGuiTheme", val))
-    g_clickGuiTheme = val;
-  else
-    g_clickGuiTheme = "Solid";
-
-  if (parseJsonLine(all, "clickGuiLayout", val))
-    g_clickGuiLayout = val;
-  if (!parseJsonFloat(all, "clickGuiX", g_clickGuiX))
-    g_clickGuiX = 100.0f;
-  if (!parseJsonFloat(all, "clickGuiY", g_clickGuiY))
-    g_clickGuiY = 100.0f;
-  if (!parseJsonFloat(all, "clickGuiWidth", g_clickGuiWidth))
-    g_clickGuiWidth = 920.0f;
-  if (!parseJsonFloat(all, "clickGuiHeight", g_clickGuiHeight))
-    g_clickGuiHeight = 600.0f;
   g_clickGuiX = std::clamp(g_clickGuiX, -4096.0f, 4096.0f);
   g_clickGuiY = std::clamp(g_clickGuiY, -4096.0f, 4096.0f);
   g_clickGuiWidth = std::clamp(g_clickGuiWidth, 640.0f, 1920.0f);
   g_clickGuiHeight = std::clamp(g_clickGuiHeight, 520.0f, 1200.0f);
-  if (parseJsonLine(all, "layoutBData", val))
-    g_layoutBData = val;
-  if (parseJsonLine(all, "bedwarsSettingsData", val))
-    g_bedwarsSettingsData = val;
 
-  if (!parseJsonBool(all, "liquidGlassWiggle", g_liquidGlassWiggle))
-    g_liquidGlassWiggle = true;
-  if (!parseJsonBool(all, "liquidGlassGlow", g_liquidGlassGlow))
-    g_liquidGlassGlow = true;
-  if (!parseJsonFloat(all, "liquidGlassRefractStrength", g_liquidGlassRefractStrength))
-    g_liquidGlassRefractStrength = 0.7f;
-  if (!parseJsonFloat(all, "liquidGlassEdgeWidth", g_liquidGlassEdgeWidth))
-    g_liquidGlassEdgeWidth = 0.6f;
-  if (!parseJsonFloat(all, "liquidGlassCardEdgeWidth", g_liquidGlassCardEdgeWidth))
-    g_liquidGlassCardEdgeWidth = 0.6f;
-  if (!parseJsonFloat(all, "liquidGlassDarkness", g_liquidGlassDarkness))
-    g_liquidGlassDarkness = 0.58f;
-
-  if (!parseJsonBool(all, "chatBypasserEnabled", g_chatBypasserEnabled))
-    g_chatBypasserEnabled = false;
-
-  if (!parseJsonBool(all, "discordRpcEnabled", g_discordRpcEnabled))
-    g_discordRpcEnabled = true;
-
-  if (parseJsonLine(all, "discordAppId", val))
-    g_discordAppId = val;
-  else
-    g_discordAppId = "1467865675262329019";
-
-  if (!parseJsonBool(all, "nickedBypass", g_nickedBypass))
-    g_nickedBypass = true;
-  if (!parseJsonBool(all, "rawMouseFixEnabled", g_rawMouseFixEnabled))
-    g_rawMouseFixEnabled = false;
-  if (!parseJsonBool(all, "blockHitSoundEnabled", g_blockHitSoundEnabled))
-    g_blockHitSoundEnabled = BlockHitAudio::kDefaultFeatureEnabled;
-  if (!parseJsonBool(all, "blockHitSoundDebugEnabled",
-                     g_blockHitSoundDebugEnabled))
-    g_blockHitSoundDebugEnabled = BlockHitAudio::kDefaultDebugLoggingEnabled;
-  if (parseJsonLine(all, "blockHitSoundSource", val))
+  if (Json::getString(doc, "blockHitSoundSource", val))
     g_blockHitSoundSource = BlockHitAudio::soundSourceName(
         BlockHitAudio::parseSoundSource(val));
   else
     g_blockHitSoundSource = "Default";
-  if (parseJsonLine(all, "blockHitSoundFilename", val) &&
+  if (Json::getString(doc, "blockHitSoundFilename", val) &&
       BlockHitAudio::isSafeWavFilename(val))
     g_blockHitSoundFilename = val;
   else
     g_blockHitSoundFilename =
         std::string(BlockHitAudio::kDefaultCustomFilename);
-  if (!parseJsonFloat(all, "blockHitSoundVolume", g_blockHitSoundVolume))
-    g_blockHitSoundVolume = BlockHitAudio::kDefaultVolumePercent;
   g_blockHitSoundVolume =
       BlockHitAudio::sanitizeVolumePercent(g_blockHitSoundVolume);
-  if (!parseJsonInt(all, "nickScoreThreshold", g_nickScoreThreshold))
-    g_nickScoreThreshold = 70;
   if (g_nickScoreThreshold < 0) g_nickScoreThreshold = 0;
   if (g_nickScoreThreshold > 100) g_nickScoreThreshold = 100;
-  if (!parseJsonBool(all, "nickRollEnabled", g_nickRollEnabled))
-    g_nickRollEnabled = true;
-  if (!parseJsonBool(all, "nickScorePingEnabled", g_nickScorePingEnabled))
-    g_nickScorePingEnabled = true;
-  if (!parseJsonBool(all, "nickScoreAlertEveryEnabled",
-                     g_nickScoreAlertEveryEnabled))
-    g_nickScoreAlertEveryEnabled = true;
-  if (!parseJsonBool(all, "nickRollAutoRerollEnabled",
-                     g_nickRollAutoRerollEnabled))
-    g_nickRollAutoRerollEnabled = false;
-  if (!parseJsonInt(all, "nickRollRerollDelayMs", g_nickRollRerollDelayMs))
-    g_nickRollRerollDelayMs = 600;
   if (g_nickRollRerollDelayMs < 250) g_nickRollRerollDelayMs = 250;
   if (g_nickRollRerollDelayMs > 5000) g_nickRollRerollDelayMs = 5000;
-  if (!parseJsonInt(all, "nickRollToggleKey", g_nickRollToggleKey))
-    g_nickRollToggleKey = 0x24;
   if (g_nickRollToggleKey < 1 || g_nickRollToggleKey > 254)
     g_nickRollToggleKey = 0x24;
-  if (!parseJsonBool(all, "nickRollLimboRecoveryEnabled", g_nickRollLimboRecoveryEnabled))
-    g_nickRollLimboRecoveryEnabled = true;
-  if (!parseJsonInt(all, "nickRollLobbySwapInterval", g_nickRollLobbySwapInterval))
-    g_nickRollLobbySwapInterval = 25;
   if (g_nickRollLobbySwapInterval < 0) g_nickRollLobbySwapInterval = 0;
   if (g_nickRollLobbySwapInterval > 500) g_nickRollLobbySwapInterval = 500;
-  if (!parseJsonBool(all, "blockHitWaitForServer", g_blockHitWaitForServer))
-    g_blockHitWaitForServer = true;
-  if (!parseJsonBool(all, "mediaOverlayEnabled", g_mediaOverlayEnabled))
-    g_mediaOverlayEnabled = false;
-  if (!parseJsonFloat(all, "mediaOverlayX", g_mediaOverlayX))
-    g_mediaOverlayX = 0.015f;
-  if (!parseJsonFloat(all, "mediaOverlayY", g_mediaOverlayY))
-    g_mediaOverlayY = 0.80f;
-  if (!parseJsonFloat(all, "mediaOverlayScale", g_mediaOverlayScale))
-    g_mediaOverlayScale = 1.0f;
-  if (!parseJsonInt(all, "mediaOverlayLayout", g_mediaOverlayLayout))
-    g_mediaOverlayLayout = 0;
   if (g_mediaOverlayX < 0.0f) g_mediaOverlayX = 0.0f;
   if (g_mediaOverlayX > 1.0f) g_mediaOverlayX = 1.0f;
   if (g_mediaOverlayY < 0.0f) g_mediaOverlayY = 0.0f;
   if (g_mediaOverlayY > 1.0f) g_mediaOverlayY = 1.0f;
   if (g_mediaOverlayScale < 0.5f) g_mediaOverlayScale = 0.5f;
   if (g_mediaOverlayScale > 2.5f) g_mediaOverlayScale = 2.5f;
-  if (g_mediaOverlayLayout < 0 || g_mediaOverlayLayout > 1)
+  if (g_mediaOverlayLayout < 0 || g_mediaOverlayLayout > 3)
     g_mediaOverlayLayout = 0;
   int mediaColor = 0;
-  if (parseJsonInt(all, "mediaOverlayBgColor", mediaColor))
+  if (Json::getInt(doc, "mediaOverlayBgColor", mediaColor))
     g_mediaOverlayBgColor = static_cast<unsigned long>(mediaColor) & 0xFFFFFFul;
-  if (parseJsonInt(all, "mediaOverlayAccentColor", mediaColor))
+  if (Json::getInt(doc, "mediaOverlayAccentColor", mediaColor))
     g_mediaOverlayAccentColor =
         static_cast<unsigned long>(mediaColor) & 0xFFFFFFul;
-  if (parseJsonInt(all, "mediaOverlayTextColor", mediaColor))
+  if (Json::getInt(doc, "mediaOverlayTextColor", mediaColor))
     g_mediaOverlayTextColor =
         static_cast<unsigned long>(mediaColor) & 0xFFFFFFul;
-  if (!parseJsonFloat(all, "mediaOverlayOpacity", g_mediaOverlayOpacity))
-    g_mediaOverlayOpacity = 0.88f;
   if (g_mediaOverlayOpacity < 0.0f) g_mediaOverlayOpacity = 0.0f;
   if (g_mediaOverlayOpacity > 1.0f) g_mediaOverlayOpacity = 1.0f;
-  if (!parseJsonFloat(all, "mediaOverlayCorner", g_mediaOverlayCorner))
-    g_mediaOverlayCorner = 10.0f;
   if (g_mediaOverlayCorner < 0.0f) g_mediaOverlayCorner = 0.0f;
   if (g_mediaOverlayCorner > 20.0f) g_mediaOverlayCorner = 20.0f;
-  if (!parseJsonBool(all, "mediaOverlayArt", g_mediaOverlayArt))
-    g_mediaOverlayArt = true;
-  if (!parseJsonInt(all, "nickRollRerollCap", g_nickRollRerollCap))
-    g_nickRollRerollCap = 300;
   if (g_nickRollRerollCap < 10) g_nickRollRerollCap = 10;
   if (g_nickRollRerollCap > 10000) g_nickRollRerollCap = 10000;
-  if (parseJsonLine(all, "nickRollTargetWord", val))
+  if (Json::getString(doc, "nickRollTargetWord", val))
     g_nickRollTargetWord = sanitizeNickRollTargetWord(val);
   else
     g_nickRollTargetWord.clear();
@@ -719,114 +732,16 @@ bool Config::initialize(HMODULE self) {
     save();
   }
 
-  if (parseJsonLine(all, "sortMode", val))
-    g_sortMode = val;
-  else
-    g_sortMode = "Team";
+  if (g_ovPosX > 1.0f) g_ovPosX = 1.0f;
+  if (g_ovPosY > 1.0f) g_ovPosY = 1.0f;
+  if (!Json::getString(doc, "uiFont", g_uiFont) || g_uiFont.empty()) g_uiFont = "Outfit";
+  g_clickGuiScale = g_clickGuiScale < 0.8f ? 0.8f : (g_clickGuiScale > 1.5f ? 1.5f : g_clickGuiScale);
+  g_ovOpacity = g_ovOpacity < 0.2f ? 0.2f : (g_ovOpacity > 1.0f ? 1.0f : g_ovOpacity);
+  g_ovScale = g_ovScale < 0.7f ? 0.7f : (g_ovScale > 1.5f ? 1.5f : g_ovScale);
 
-  parseJsonBool(all, "ovShowStar", g_ovShowStar);
-  parseJsonBool(all, "ovShowFk", g_ovShowFk);
-  parseJsonBool(all, "ovShowFkdr", g_ovShowFkdr);
-  parseJsonBool(all, "ovShowWins", g_ovShowWins);
-  parseJsonBool(all, "ovShowWlr", g_ovShowWlr);
-  parseJsonBool(all, "ovShowWs", g_ovShowWs);
-  parseJsonBool(all, "ovShowKills", g_ovShowKills);
-  parseJsonBool(all, "ovShowKdr", g_ovShowKdr);
-  parseJsonBool(all, "ovShowBeds", g_ovShowBeds);
-  parseJsonBool(all, "ovShowBlr", g_ovShowBlr);
-  parseJsonBool(all, "ovShowPing", g_ovShowPing);
-  parseJsonBool(all, "ovShowTags", g_ovShowTags);
-
-  parseJsonBool(all, "proShowStar", g_proShowStar);
-  parseJsonBool(all, "proShowFk", g_proShowFk);
-  parseJsonBool(all, "proShowFkdr", g_proShowFkdr);
-  parseJsonBool(all, "proShowWins", g_proShowWins);
-  parseJsonBool(all, "proShowWlr", g_proShowWlr);
-  parseJsonBool(all, "proShowWs", g_proShowWs);
-  parseJsonBool(all, "proShowKills", g_proShowKills);
-  parseJsonBool(all, "proShowKdr", g_proShowKdr);
-  parseJsonBool(all, "proShowBeds", g_proShowBeds);
-  parseJsonBool(all, "proShowBlr", g_proShowBlr);
-  parseJsonBool(all, "proShowPing", g_proShowPing);
-  parseJsonBool(all, "proShowTags", g_proShowTags);
-  parseJsonBool(all, "proShowHp", g_proShowHp);
-
-  if (!parseJsonBool(all, "debugGlobal", g_debugGlobal))
-    g_debugGlobal = false;
-  if (!parseJsonBool(all, "debugGameDetection", g_debugGameDetection))
-    g_debugGameDetection = false;
-  if (!parseJsonBool(all, "debugBedDetection", g_debugBedDetection))
-    g_debugBedDetection = false;
-  if (!parseJsonBool(all, "debugUrchin", g_debugUrchin))
-    g_debugUrchin = false;
-  if (!parseJsonBool(all, "debugSeraph", g_debugSeraph))
-    g_debugSeraph = false;
-  if (!parseJsonBool(all, "debugGUI", g_debugGUI))
-    g_debugGUI = false;
-  if (!parseJsonBool(all, "debugBedDefense", g_debugBedDefense))
-    g_debugBedDefense = false;
-  if (!parseJsonBool(all, "debugGeneral", g_debugGeneral))
-    g_debugGeneral = false;
-
-  if (!parseJsonBool(all, "techEnabled", g_techEnabled))
-    g_techEnabled = false;
-  if (!parseJsonFloat(all, "techX", g_techX))
-    g_techX = 0.8f;
-  if (!parseJsonFloat(all, "techY", g_techY))
-    g_techY = 0.02f;
-  if (!parseJsonBool(all, "commandsEnabled", g_commandsEnabled))
-    g_commandsEnabled = true;
-  if (!parseJsonBool(all, "teamReportEnabled", g_teamReportEnabled))
-    g_teamReportEnabled = false;
-  if (parseJsonLine(all, "teamReportChannel", val))
-    g_teamReportChannel = val;
-  else
-    g_teamReportChannel = "/pc";
-
-  if (!parseJsonBool(all, "preGameChatStatsEnabled", g_preGameChatStatsEnabled))
-    g_preGameChatStatsEnabled = true;
-  if (!parseJsonBool(all, "lobbyMentionStatsEnabled", g_lobbyMentionStatsEnabled))
-    g_lobbyMentionStatsEnabled = true;
-
-  if (!parseJsonBool(all, "chatStatsEnabled", g_chatStatsEnabled))
-    g_chatStatsEnabled = true;
-  if (parseJsonLine(all, "chatStatsFormat", val))
-    g_chatStatsFormat = val;
-  else
-    g_chatStatsFormat = "fkdr";
-  if (parseJsonLine(all, "chatStatsStyle", val))
-    g_chatStatsStyle = val;
-  else
-    g_chatStatsStyle = "Parentheses";
-
-  if (!parseJsonBool(all, "keylessMode", g_keylessMode)) {
+  if (!Json::getBool(doc, "keylessMode", g_keylessMode)) {
     g_keylessMode = g_apiKey.empty();
   }
-
-  if (!parseJsonBool(all, "smartChatBypassEnabled", g_smartChatBypassEnabled))
-    g_smartChatBypassEnabled = false;
-
-  if (!parseJsonBool(all, "betterTabModeEnabled", g_betterTabModeEnabled))
-    g_betterTabModeEnabled = false;
-
-  if (!parseJsonFloat(all, "betterTabX", g_betterTabX))
-    g_betterTabX = -1.0f;
-  if (!parseJsonFloat(all, "betterTabY", g_betterTabY))
-    g_betterTabY = -1.0f;
-  if (!parseJsonFloat(all, "betterTabScale", g_betterTabScale))
-    g_betterTabScale = 1.0f;
-  if (!parseJsonUInt(all, "betterTabBgColor", g_betterTabBgColor))
-    g_betterTabBgColor = 0x000000;
-  if (!parseJsonFloat(all, "betterTabBgAlpha", g_betterTabBgAlpha))
-    g_betterTabBgAlpha = 0.5f;
-
-  if (parseJsonLine(all, "commandPrefix", val))
-    g_commandPrefix = val;
-  else
-    g_commandPrefix = ".";
-
-  if (!parseJsonInt(all, "pingDisplayMode", g_pingDisplayMode))
-    g_pingDisplayMode = 0;
 
   StatColors::initialize();
   {
@@ -843,26 +758,6 @@ bool Config::initialize(HMODULE self) {
         StatColors::deserializeFromJson(colorJson);
     }
   }
-
-  if (!parseJsonBool(all, "anticheatEnabled", g_anticheatEnabled))
-    g_anticheatEnabled = true;
-  if (!parseJsonBool(all, "anticheatNoSlowEnabled", g_anticheatNoSlowEnabled))
-    g_anticheatNoSlowEnabled = true;
-  if (!parseJsonBool(all, "anticheatAutoBlockEnabled",
-                     g_anticheatAutoBlockEnabled))
-    g_anticheatAutoBlockEnabled = true;
-  if (!parseJsonBool(all, "anticheatEagleEnabled", g_anticheatEagleEnabled))
-    g_anticheatEagleEnabled = true;
-  if (!parseJsonBool(all, "anticheatScaffoldEnabled",
-                     g_anticheatScaffoldEnabled))
-    g_anticheatScaffoldEnabled = true;
-  if (!parseJsonBool(all, "anticheatCheckSelfEnabled",
-                     g_anticheatCheckSelfEnabled))
-    g_anticheatCheckSelfEnabled = true;
-  if (!parseJsonInt(all, "anticheatVl", g_anticheatVl))
-    g_anticheatVl = 5;
-  if (!parseJsonInt(all, "anticheatCooldownSec", g_anticheatCooldownSec))
-    g_anticheatCooldownSec = 4;
 
   return true;
 }
@@ -881,275 +776,37 @@ void Config::update() {
 }
 
 static bool saveImpl() {
+  const std::string tmpPath = g_configPath + ".tmp";
+  const std::string text = buildConfigJson().dump(2) + "\n";
   FILE *f = nullptr;
-  fopen_s(&f, g_configPath.c_str(), "w");
+  fopen_s(&f, tmpPath.c_str(), "wb");
   if (!f)
     return false;
-  fprintf(
-      f,
-      "{\n"
-      "  \"apiKey\": \"%s\",\n"
-      "  \"overlayMode\": \"%s\",\n"
-      "  \"tabEnabled\": %s,\n"
-      "  \"debugging\": %s,\n"
-      "  \"bedDefenseEnabled\": %s,\n"
-      "  \"clickGuiKey\": %d,\n"
-      "  \"clickGuiOn\": %s,\n"
-      "  \"uninjectKey\": %d,\n"
-      "  \"uninjectKeyEnabled\": %s,\n"
-      "  \"notificationsEnabled\": %s,\n"
-      "  \"autoGGEnabled\": %s,\n"
-      "  \"autoGGMessage\": \"%s\",\n"
-      "  \"themeColor\": %u,\n"
-      "  \"chromaEnabled\": %s,\n"
-      "  \"chromaSpeed\": %.2f,\n"
-      "  \"motionBlurEnabled\": %s,\n"
-      "  \"motionBlurAmount\": %.2f,\n"
-      "  \"teamColoredHitboxesEnabled\": %s,\n"
-      "  \"teamHitboxesFilled\": %s,\n"
-      "  \"nickRollLogAllEnabled\": %s,\n"
-      "  \"muteOwnStepsEnabled\": %s,\n"
-      "  \"bowDistanceEnabled\": %s,\n"
-      "  \"preventBowDropEnabled\": %s,\n"
-      "  \"mojangCapeEnabled\": %s,\n"
-      "  \"mojangCapeStyle\": %d,\n"
-      "  \"mojangCapeOnlyNicked\": %s,\n"
-      "  \"ircEnabled\": %s,\n"
-      "  \"ircDing\": %s,\n"
-      "  \"ircMuted\": %s,\n"
-      "  \"ircAppearOffline\": %s,\n"
-      "  \"ircServerUrl\": \"%s\",\n"
-      "  \"ircSecretKey\": \"%s\",\n"
-      "  \"ircRanksUrl\": \"%s\",\n"
-      "  \"nameTagsEnabled\": %s,\n"
-      "  \"nameTagHeight\": %.2f,\n"
-      "  \"nameTagStats\": \"%s\",\n"
-      "  \"urchinEnabled\": %s,\n"
-      "  \"urchinApiKey\": \"%s\",\n"
-      "  \"seraphEnabled\": %s,\n"
-      "  \"seraphApiKey\": \"%s\",\n"
-      "  \"tagsEnabled\": %s,\n"
-      "  \"activeTagService\": \"%s\",\n"
-      "  \"muteTagAlertsEnabled\": %s,\n"
-      "  \"muteSelfTagAlertsEnabled\": %s,\n"
-      "  \"muteTeamTagAlertsEnabled\": %s,\n"
-      "  \"mutedTagPlayers\": \"%s\",\n"
-      "  \"clickGuiTheme\": \"%s\",\n"
-      "  \"clickGuiLayout\": \"%s\",\n"
-      "  \"clickGuiX\": %.2f,\n"
-      "  \"clickGuiY\": %.2f,\n"
-      "  \"clickGuiWidth\": %.2f,\n"
-      "  \"clickGuiHeight\": %.2f,\n"
-      "  \"layoutBData\": \"%s\",\n"
-      "  \"bedwarsSettingsData\": \"%s\",\n"
-      "  \"liquidGlassWiggle\": %s,\n"
-      "  \"liquidGlassGlow\": %s,\n"
-      "  \"liquidGlassRefractStrength\": %.2f,\n"
-      "  \"liquidGlassEdgeWidth\": %.2f,\n"
-      "  \"liquidGlassCardEdgeWidth\": %.2f,\n"
-      "  \"liquidGlassDarkness\": %.2f,\n"
-      "  \"chatBypasserEnabled\": %s,\n"
-      "  \"chatStatsEnabled\": %s,\n"
-      "  \"chatStatsFormat\": \"%s\",\n"
-      "  \"chatStatsStyle\": \"%s\",\n"
-      "  \"debugGlobal\": %s,\n"
-      "  \"debugGameDetection\": %s,\n"
-      "  \"debugBedDetection\": %s,\n"
-      "  \"debugUrchin\": %s,\n"
-      "  \"debugSeraph\": %s,\n"
-      "  \"debugGUI\": %s,\n"
-      "  \"debugBedDefense\": %s,\n"
-      "  \"debugGeneral\": %s,\n"
-      "  \"discordRpcEnabled\": %s,\n"
-      "  \"discordAppId\": \"%s\",\n"
-      "  \"spoofIp\": \"%s\",\n"
-      "  \"tabDisplayMode\": \"%s\",\n"
-      "  \"tabSortDescending\": %s,\n"
-      "  \"nickedBypass\": %s,\n"
-      "  \"rawMouseFixEnabled\": %s,\n"
-      "  \"blockHitSoundEnabled\": %s,\n"
-      "  \"blockHitSoundDebugEnabled\": %s,\n"
-      "  \"blockHitSoundSource\": \"%s\",\n"
-      "  \"blockHitSoundFilename\": \"%s\",\n"
-      "  \"blockHitSoundVolume\": %.2f,\n"
-      "  \"nickScoreThreshold\": %d,\n"
-      "  \"nickRollEnabled\": %s,\n"
-      "  \"nickScorePingEnabled\": %s,\n"
-      "  \"nickScoreAlertEveryEnabled\": %s,\n"
-      "  \"nickRollAutoRerollEnabled\": %s,\n"
-      "  \"nickRollRerollDelayMs\": %d,\n"
-      "  \"nickRollRerollCap\": %d,\n"
-      "  \"nickRollToggleKey\": %d,\n"
-      "  \"nickRollLimboRecoveryEnabled\": %s,\n"
-      "  \"nickRollLobbySwapInterval\": %d,\n"
-      "  \"blockHitWaitForServer\": %s,\n"
-      "  \"mediaOverlayEnabled\": %s,\n"
-      "  \"mediaOverlayX\": %.4f,\n"
-      "  \"mediaOverlayY\": %.4f,\n"
-      "  \"mediaOverlayScale\": %.4f,\n"
-      "  \"mediaOverlayLayout\": %d,\n"
-      "  \"mediaOverlayBgColor\": %lu,\n"
-      "  \"mediaOverlayAccentColor\": %lu,\n"
-      "  \"mediaOverlayTextColor\": %lu,\n"
-      "  \"mediaOverlayOpacity\": %.4f,\n"
-      "  \"mediaOverlayCorner\": %.4f,\n"
-      "  \"mediaOverlayArt\": %s,\n"
-      "  \"nickRollTargetWord\": \"%s\",\n"
-      "  \"sortMode\": \"%s\",\n"
-      "  \"ovShowStar\": %s, \"ovShowFk\": %s, \"ovShowFkdr\": %s, "
-      "\"ovShowWins\": %s, \"ovShowWlr\": %s, \"ovShowWs\": %s,\n"
-      "  \"ovShowKills\": %s, \"ovShowKdr\": %s, \"ovShowBeds\": %s, "
-      "\"ovShowBlr\": %s, \"ovShowPing\": %s, \"ovShowTags\": %s,\n"
-      "  \"proShowStar\": %s, \"proShowFk\": %s, \"proShowFkdr\": %s, "
-      "\"proShowWins\": %s, \"proShowWlr\": %s, \"proShowWs\": %s,\n"
-      "  \"proShowKills\": %s, \"proShowKdr\": %s, \"proShowBeds\": %s, "
-      "\"proShowBlr\": %s, \"proShowPing\": %s, \"proShowTags\": %s, "
-      "\"proShowHp\": %s,\n"
-      "  \"techEnabled\": %s,\n"
-      "  \"techX\": %.4f,\n"
-      "  \"techY\": %.4f,\n"
-      "  \"commandsEnabled\": %s,\n"
-      "  \"teamReportEnabled\": %s,\n"
-      "  \"teamReportChannel\": \"%s\",\n"
-      "  \"preGameChatStatsEnabled\": %s,\n"
-      "  \"lobbyMentionStatsEnabled\": %s,\n"
-      "  \"smartChatBypassEnabled\": %s,\n"
-      "  \"betterTabModeEnabled\": %s,\n"
-      "  \"betterTabX\": %.2f,\n"
-      "  \"betterTabY\": %.2f,\n"
-      "  \"betterTabScale\": %.2f,\n"
-      "  \"betterTabBgColor\": %u,\n"
-      "  \"betterTabBgAlpha\": %.2f,\n"
-      "  \"keylessMode\": %s,\n"
-      "  \"commandPrefix\": \"%s\",\n"
-      "  \"auroraApiKey\": \"%s\",\n"
-      "  \"numberDenickerEnabled\": %s,\n"
-      "  \"pingDisplayMode\": %d,\n"
-      "  \"anticheatEnabled\": %s,\n"
-      "  \"anticheatNoSlowEnabled\": %s,\n"
-      "  \"anticheatAutoBlockEnabled\": %s,\n"
-      "  \"anticheatEagleEnabled\": %s,\n"
-      "  \"anticheatScaffoldEnabled\": %s,\n"
-      "  \"anticheatCheckSelfEnabled\": %s,\n"
-      "  \"anticheatVl\": %d,\n"
-      "  \"anticheatCooldownSec\": %d\n"
-      "}\n",
-      g_apiKey.c_str(), g_overlayMode.c_str(), g_tabEnabled ? "true" : "false",
-      g_debugging ? "true" : "false", g_bedDefenseEnabled ? "true" : "false",
-      g_clickGuiKey, g_clickGuiOn ? "true" : "false",
-      g_uninjectKey, g_uninjectKeyEnabled ? "true" : "false",
-      g_notificationsEnabled ? "true" : "false",
-      g_autoGGEnabled ? "true" : "false", g_autoGGMessage.c_str(), g_themeColor,
-      g_chromaEnabled ? "true" : "false", g_chromaSpeed,
-      g_motionBlurEnabled ? "true" : "false", g_motionBlurAmount,
-      g_teamColoredHitboxesEnabled ? "true" : "false",
-      g_teamHitboxesFilled ? "true" : "false",
-      g_nickRollLogAllEnabled ? "true" : "false",
-      g_muteOwnStepsEnabled ? "true" : "false",
-      g_bowDistanceEnabled ? "true" : "false",
-      g_preventBowDropEnabled ? "true" : "false",
-      g_mojangCapeEnabled ? "true" : "false",
-      g_mojangCapeStyle,
-      g_mojangCapeOnlyNicked ? "true" : "false",
-      g_ircEnabled ? "true" : "false",
-      g_ircDing ? "true" : "false",
-      g_ircMuted ? "true" : "false",
-      g_ircAppearOffline ? "true" : "false",
-      g_ircServerUrl.c_str(),
-      g_ircSecretKey.c_str(),
-      g_ircRanksUrl.c_str(),
-      g_nameTagsEnabled ? "true" : "false", g_nameTagHeight,
-      serializeNameTagStats().c_str(),
-      g_urchinEnabled ? "true" : "false", g_urchinApiKey.c_str(),
-      g_seraphEnabled ? "true" : "false", g_seraphApiKey.c_str(),
-      g_tagsEnabled ? "true" : "false", g_activeTagService.c_str(),
-      g_muteTagAlertsEnabled ? "true" : "false",
-      g_muteSelfTagAlertsEnabled ? "true" : "false",
-      g_muteTeamTagAlertsEnabled ? "true" : "false",
-      serializeMutedTagPlayers().c_str(),
-      g_clickGuiTheme.c_str(),
-      g_clickGuiLayout.c_str(),
-      g_clickGuiX, g_clickGuiY, g_clickGuiWidth, g_clickGuiHeight,
-      g_layoutBData.c_str(),
-      g_bedwarsSettingsData.c_str(),
-      g_liquidGlassWiggle ? "true" : "false",
-      g_liquidGlassGlow ? "true" : "false",
-      g_liquidGlassRefractStrength,
-      g_liquidGlassEdgeWidth,
-      g_liquidGlassCardEdgeWidth,
-      g_liquidGlassDarkness,
-      g_chatBypasserEnabled ? "true" : "false",
-      g_chatStatsEnabled ? "true" : "false",
-      g_chatStatsFormat.c_str(),
-      g_chatStatsStyle.c_str(),
-      g_debugGlobal ? "true" : "false", g_debugGameDetection ? "true" : "false",
-      g_debugBedDetection ? "true" : "false", g_debugUrchin ? "true" : "false",
-      g_debugSeraph ? "true" : "false", g_debugGUI ? "true" : "false",
-      g_debugBedDefense ? "true" : "false", g_debugGeneral ? "true" : "false",
-      g_discordRpcEnabled ? "true" : "false", g_discordAppId.c_str(),
-      g_spoofIp.c_str(),
-      g_tabDisplayMode.c_str(), g_tabSortDescending ? "true" : "false",
-      g_nickedBypass ? "true" : "false",
-      g_rawMouseFixEnabled ? "true" : "false",
-      g_blockHitSoundEnabled ? "true" : "false",
-      g_blockHitSoundDebugEnabled ? "true" : "false",
-      g_blockHitSoundSource.c_str(), g_blockHitSoundFilename.c_str(),
-      g_blockHitSoundVolume,
-      g_nickScoreThreshold, g_nickRollEnabled ? "true" : "false",
-      g_nickScorePingEnabled ? "true" : "false",
-      g_nickScoreAlertEveryEnabled ? "true" : "false",
-      g_nickRollAutoRerollEnabled ? "true" : "false",
-      g_nickRollRerollDelayMs, g_nickRollRerollCap, g_nickRollToggleKey,
-      g_nickRollLimboRecoveryEnabled ? "true" : "false",
-      g_nickRollLobbySwapInterval,
-      g_blockHitWaitForServer ? "true" : "false",
-      g_mediaOverlayEnabled ? "true" : "false", g_mediaOverlayX,
-      g_mediaOverlayY, g_mediaOverlayScale, g_mediaOverlayLayout,
-      g_mediaOverlayBgColor, g_mediaOverlayAccentColor,
-      g_mediaOverlayTextColor, g_mediaOverlayOpacity, g_mediaOverlayCorner,
-      g_mediaOverlayArt ? "true" : "false",
-      g_nickRollTargetWord.c_str(),
-      g_sortMode.c_str(),
-      g_ovShowStar ? "true" : "false", g_ovShowFk ? "true" : "false",
-      g_ovShowFkdr ? "true" : "false", g_ovShowWins ? "true" : "false",
-      g_ovShowWlr ? "true" : "false", g_ovShowWs ? "true" : "false",
-      g_ovShowKills ? "true" : "false", g_ovShowKdr ? "true" : "false",
-      g_ovShowBeds ? "true" : "false", g_ovShowBlr ? "true" : "false",
-      g_ovShowPing ? "true" : "false", g_ovShowTags ? "true" : "false",
-      g_proShowStar ? "true" : "false", g_proShowFk ? "true" : "false",
-      g_proShowFkdr ? "true" : "false", g_proShowWins ? "true" : "false",
-      g_proShowWlr ? "true" : "false", g_proShowWs ? "true" : "false",
-      g_proShowKills ? "true" : "false", g_proShowKdr ? "true" : "false",
-      g_proShowBeds ? "true" : "false", g_proShowBlr ? "true" : "false",
-      g_proShowPing ? "true" : "false", g_proShowTags ? "true" : "false",
-      g_proShowHp ? "true" : "false", g_techEnabled ? "true" : "false", g_techX,
-      g_techY, g_commandsEnabled ? "true" : "false",
-      g_teamReportEnabled ? "true" : "false", g_teamReportChannel.c_str(),
-      g_preGameChatStatsEnabled ? "true" : "false",
-      g_lobbyMentionStatsEnabled ? "true" : "false",
-      g_smartChatBypassEnabled ? "true" : "false",
-      g_betterTabModeEnabled ? "true" : "false",
-      g_betterTabX, g_betterTabY, g_betterTabScale,
-      g_betterTabBgColor, g_betterTabBgAlpha,
-      g_keylessMode ? "true" : "false", g_commandPrefix.c_str(),
-      g_auroraApiKey.c_str(), g_numberDenickerEnabled ? "true" : "false",
-      g_pingDisplayMode, g_anticheatEnabled ? "true" : "false",
-      g_anticheatNoSlowEnabled ? "true" : "false",
-      g_anticheatAutoBlockEnabled ? "true" : "false",
-      g_anticheatEagleEnabled ? "true" : "false",
-      g_anticheatScaffoldEnabled ? "true" : "false",
-      g_anticheatCheckSelfEnabled ? "true" : "false", g_anticheatVl,
-      g_anticheatCooldownSec);
+  const bool writeOk = fwrite(text.data(), 1, text.size(), f) == text.size() &&
+                       fflush(f) == 0;
   fclose(f);
+  if (!writeOk ||
+      !MoveFileExA(tmpPath.c_str(), g_configPath.c_str(),
+                   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    DeleteFileA(tmpPath.c_str());
+    return false;
+  }
 
   {
     std::string colorsPath = getConfigDir() + "\\statcolors.json";
+    std::string colorsTmp = colorsPath + ".tmp";
     FILE *cf = nullptr;
-    fopen_s(&cf, colorsPath.c_str(), "w");
+    fopen_s(&cf, colorsTmp.c_str(), "w");
     if (cf) {
       std::string colorJson = StatColors::serializeToJson();
       fputs(colorJson.c_str(), cf);
+      const bool cok = (ferror(cf) == 0) && (fflush(cf) == 0);
       fclose(cf);
+      if (cok)
+        MoveFileExA(colorsTmp.c_str(), colorsPath.c_str(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+      else
+        DeleteFileA(colorsTmp.c_str());
     }
   }
 
@@ -1166,6 +823,164 @@ bool Config::saveNow() {
   g_savePending = false;
   return saveImpl();
 }
+
+static const char *kSecretKeys[] = {"apiKey",       "urchinApiKey", "seraphApiKey",
+                                    "auroraApiKey", "ircSecretKey", "spoofIp"};
+
+static std::string readWholeFile(const std::string &path) {
+  std::string out;
+  FILE *f = nullptr;
+  fopen_s(&f, path.c_str(), "rb");
+  if (!f) return out;
+  char buf[4096];
+  size_t n;
+  while ((n = fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
+  fclose(f);
+  return out;
+}
+
+static bool writeFileAtomicStr(const std::string &path, const std::string &data) {
+  const std::string tmp = path + ".tmp";
+  FILE *f = nullptr;
+  fopen_s(&f, tmp.c_str(), "wb");
+  if (!f) return false;
+  const bool ok = fwrite(data.data(), 1, data.size(), f) == data.size() &&
+                  fflush(f) == 0;
+  fclose(f);
+  if (!ok) {
+    DeleteFileA(tmp.c_str());
+    return false;
+  }
+  return MoveFileExA(tmp.c_str(), path.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
+
+static std::string stripSecrets(const std::string &json) {
+  Json::Value doc = loadConfigDocument(json);
+  for (const char *k : kSecretKeys) doc.erase(k);
+  doc["configVersion"] = kConfigVersion;
+  return doc.dump(2) + "\n";
+}
+
+static bool looksLikeOvsonConfig(const std::string &json) {
+  size_t p = json.find_first_not_of(" \t\r\n");
+  if (p == std::string::npos || json[p] != '{') return false;
+  // a few keys every OVson config has
+  const Json::Value doc = loadConfigDocument(json);
+  return doc.contains("clickGuiKey") || doc.contains("overlayMode") || doc.contains("tabEnabled");
+}
+
+static std::string sanitizeProfileName(const std::string &name) {
+  std::string out;
+  for (char c : name) {
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '_' || c == ' ')
+      out += c;
+    if (out.size() >= 32) break;
+  }
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  while (!out.empty() && out.front() == ' ') out.erase(out.begin());
+  return out;
+}
+
+std::string Config::exportConfigText() {
+  saveNow();
+  return stripSecrets(readWholeFile(g_configPath));
+}
+
+bool Config::importConfigText(const std::string &json, std::string *error) {
+  if (!looksLikeOvsonConfig(json)) {
+    if (error) *error = "Not an OVson config file";
+    return false;
+  }
+  // keep the current secrets and the module handle
+  const std::string apiKey = g_apiKey, urchin = g_urchinApiKey,
+                    seraph = g_seraphApiKey, aurora = g_auroraApiKey,
+                    spoof = g_spoofIp;
+  saveNow();
+  const std::string backup = readWholeFile(g_configPath);
+  if (!backup.empty())
+    writeFileAtomicStr(g_configPath + ".bak", backup);
+
+  if (!writeFileAtomicStr(g_configPath, stripSecrets(json))) {
+    if (error) *error = "Could not write config file";
+    return false;
+  }
+  initialize(g_hModule);  // re-parse everything from the new file
+  g_apiKey = apiKey;
+  g_urchinApiKey = urchin;
+  g_seraphApiKey = seraph;
+  g_auroraApiKey = aurora;
+  g_spoofIp = spoof;
+  return saveNow();
+}
+
+std::string Config::exportConfigToFile() {
+  const std::string dir = getConfigDir() + "\\exports";
+  CreateDirectoryA(dir.c_str(), nullptr);
+  SYSTEMTIME t;
+  GetLocalTime(&t);
+  char name[96];
+  sprintf_s(name, "\\ovson-config-%04d%02d%02d-%02d%02d%02d.json", t.wYear,
+            t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+  const std::string path = dir + name;
+  if (!writeFileAtomicStr(path, exportConfigText())) return std::string();
+  return path;
+}
+
+bool Config::importConfigFromFile(const std::string &path, std::string *error) {
+  const std::string json = readWholeFile(path);
+  if (json.empty()) {
+    if (error) *error = "File is empty or unreadable";
+    return false;
+  }
+  return importConfigText(json, error);
+}
+
+std::string Config::getProfilesDirectory() {
+  const std::string dir = getConfigDir() + "\\profiles";
+  CreateDirectoryA(dir.c_str(), nullptr);
+  return dir;
+}
+
+std::vector<std::string> Config::listProfiles() {
+  std::vector<std::string> out;
+  WIN32_FIND_DATAA fd;
+  HANDLE h = FindFirstFileA((getProfilesDirectory() + "\\*.json").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return out;
+  do {
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+    std::string n = fd.cFileName;
+    if (n.size() > 5) out.push_back(n.substr(0, n.size() - 5));
+  } while (FindNextFileA(h, &fd));
+  FindClose(h);
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+bool Config::saveProfile(const std::string &rawName) {
+  const std::string name = sanitizeProfileName(rawName);
+  if (name.empty()) return false;
+  return writeFileAtomicStr(getProfilesDirectory() + "\\" + name + ".json",
+                            exportConfigText());
+}
+
+bool Config::loadProfile(const std::string &rawName, std::string *error) {
+  const std::string name = sanitizeProfileName(rawName);
+  if (name.empty()) {
+    if (error) *error = "Invalid profile name";
+    return false;
+  }
+  return importConfigFromFile(getProfilesDirectory() + "\\" + name + ".json",
+                              error);
+}
+
+bool Config::deleteProfile(const std::string &rawName) {
+  const std::string name = sanitizeProfileName(rawName);
+  if (name.empty()) return false;
+  return DeleteFileA((getProfilesDirectory() + "\\" + name + ".json").c_str()) != 0;
+}
+
 
 const std::string &Config::getApiKey() { return g_apiKey; }
 
@@ -1214,22 +1029,6 @@ void Config::setTabSortDescending(bool desc) {
 bool Config::isDebugging() { return g_debugging; }
 void Config::setDebugging(bool enabled) {
   g_debugging = enabled;
-  save();
-}
-
-bool Config::isBedDefenseEnabled() {
-  if (isForgeEnvironment())
-    return false;
-  return g_bedDefenseEnabled;
-}
-void Config::setBedDefenseEnabled(bool enabled) {
-  if (isForgeEnvironment()) {
-    Render::NotificationManager::getInstance()->add(
-        "System", "This mode is disabled on Forge",
-        Render::NotificationType::Warning);
-    return;
-  }
-  g_bedDefenseEnabled = enabled;
   save();
 }
 
@@ -1350,6 +1149,12 @@ void Config::setBowDistanceEnabled(bool enabled) {
   save();
 }
 
+bool Config::isSteadyShopClicksEnabled() { return g_steadyShopClicksEnabled; }
+void Config::setSteadyShopClicksEnabled(bool enabled) {
+  if (g_steadyShopClicksEnabled == enabled) return;
+  g_steadyShopClicksEnabled = enabled;
+  save();
+}
 bool Config::isPreventBowDropEnabled() {
   return g_preventBowDropEnabled;
 }
@@ -1452,7 +1257,7 @@ void Config::setMediaOverlayScale(float scale) {
 
 int Config::getMediaOverlayLayout() { return g_mediaOverlayLayout; }
 void Config::setMediaOverlayLayout(int layout) {
-  const int clamped = layout < 0 ? 0 : (layout > 1 ? 1 : layout);
+  const int clamped = layout < 0 ? 0 : (layout > 3 ? 3 : layout);
   if (g_mediaOverlayLayout == clamped) return;
   g_mediaOverlayLayout = clamped;
   save();
@@ -1499,6 +1304,13 @@ void Config::setMediaOverlayCorner(float radius) {
   const float clamped = radius < 0.0f ? 0.0f : (radius > 20.0f ? 20.0f : radius);
   if (g_mediaOverlayCorner == clamped) return;
   g_mediaOverlayCorner = clamped;
+  save();
+}
+
+bool Config::isMediaOverlayAlbumColors() { return g_mediaOverlayAlbumColors; }
+void Config::setMediaOverlayAlbumColors(bool enabled) {
+  if (g_mediaOverlayAlbumColors == enabled) return;
+  g_mediaOverlayAlbumColors = enabled;
   save();
 }
 
@@ -1597,6 +1409,7 @@ void Config::setThemeColor(DWORD color) {
   g_themeColor = color;
   save();
 }
+void Config::setThemeColorLive(DWORD color) { g_themeColor = color; }
 
 bool Config::isChromaEnabled() { return g_chromaEnabled; }
 void Config::setChromaEnabled(bool enabled) { g_chromaEnabled = enabled; save(); }
@@ -1607,6 +1420,31 @@ void Config::setChromaSpeed(float speed) { g_chromaSpeed = speed; save(); }
 bool Config::isMotionBlurEnabled() { return g_motionBlurEnabled; }
 void Config::setMotionBlurEnabled(bool enabled) {
   g_motionBlurEnabled = enabled;
+  save();
+}
+bool Config::isMotionBlurKeepHandSharp() { return g_motionBlurKeepHandSharp; }
+void Config::setMotionBlurKeepHandSharp(bool keep) {
+  g_motionBlurKeepHandSharp = keep;
+  save();
+}
+float Config::getMotionBlurHandAmount() { return g_motionBlurHandAmount; }
+void Config::setMotionBlurHandAmount(float amount) {
+  g_motionBlurHandAmount = std::clamp(amount, 0.0f, 1.0f);
+  save();
+}
+int Config::getMotionBlurMode() { return g_motionBlurMode; }
+void Config::setMotionBlurMode(int mode) {
+  g_motionBlurMode = mode;
+  save();
+}
+int Config::getMotionBlurQuality() { return g_motionBlurQuality; }
+void Config::setMotionBlurQuality(int quality) {
+  g_motionBlurQuality = quality;
+  save();
+}
+int Config::getMotionBlurTrailBlend() { return g_motionBlurTrailBlend; }
+void Config::setMotionBlurTrailBlend(int blend) {
+  g_motionBlurTrailBlend = blend;
   save();
 }
 float Config::getMotionBlurAmount() { return g_motionBlurAmount; }
@@ -1632,13 +1470,6 @@ void Config::setTeamHitboxesFilled(bool filled) {
 bool Config::isNameTagsEnabled() { return g_nameTagsEnabled; }
 void Config::setNameTagsEnabled(bool enabled) {
   g_nameTagsEnabled = enabled;
-  save();
-}
-float Config::getNameTagHeight() { return g_nameTagHeight; }
-void Config::setNameTagHeight(float h) {
-  if (h < 0.5f) h = 0.5f;
-  if (h > 4.0f) h = 4.0f;
-  g_nameTagHeight = h;
   save();
 }
 
@@ -1876,9 +1707,6 @@ void Config::setDebugEnabled(DebugCategory cat, bool enabled) {
   case DebugCategory::GameDetection:
     g_debugGameDetection = enabled;
     break;
-  case DebugCategory::BedDetection:
-    g_debugBedDetection = enabled;
-    break;
   case DebugCategory::Urchin:
     g_debugUrchin = enabled;
     break;
@@ -1887,9 +1715,6 @@ void Config::setDebugEnabled(DebugCategory cat, bool enabled) {
     break;
   case DebugCategory::GUI:
     g_debugGUI = enabled;
-    break;
-  case DebugCategory::BedDefense:
-    g_debugBedDefense = enabled;
     break;
   }
   save();
@@ -1971,6 +1796,67 @@ void Config::setOvShowBlr(bool b) {
 bool Config::isOvShowPing() { return g_ovShowPing; }
 void Config::setOvShowPing(bool b) {
   g_ovShowPing = b;
+  save();
+}
+bool Config::isOvEnabled() { return g_ovEnabled; }
+void Config::setOvEnabled(bool b) {
+  if (g_ovEnabled == b) return;
+  g_ovEnabled = b;
+  save();
+}
+float Config::getOvOpacity() { return g_ovOpacity; }
+void Config::setOvOpacity(float v) {
+  v = v < 0.2f ? 0.2f : (v > 1.0f ? 1.0f : v);
+  if (g_ovOpacity == v) return;
+  g_ovOpacity = v;
+  save();
+}
+float Config::getOvPosX() { return g_ovPosX; }
+float Config::getOvPosY() { return g_ovPosY; }
+void Config::setOvPos(float fx, float fy) {
+  fx = fx < 0.0f ? 0.0f : (fx > 1.0f ? 1.0f : fx);
+  fy = fy < 0.0f ? 0.0f : (fy > 1.0f ? 1.0f : fy);
+  if (g_ovPosX == fx && g_ovPosY == fy) return;
+  g_ovPosX = fx;
+  g_ovPosY = fy;
+  save();
+}
+float Config::getOvScale() { return g_ovScale; }
+void Config::setOvScale(float v) {
+  v = v < 0.7f ? 0.7f : (v > 1.5f ? 1.5f : v);
+  if (g_ovScale == v) return;
+  g_ovScale = v;
+  save();
+}
+const std::string &Config::getUiFont() { return g_uiFont; }
+bool Config::isClickGuiBgGlow() { return g_clickGuiBgGlow; }
+DWORD Config::getClickGuiBgColor() { return g_clickGuiBgColor; }
+void Config::setClickGuiBgColor(DWORD color) {
+  if (g_clickGuiBgColor == color) return;
+  g_clickGuiBgColor = color;
+  save();
+}
+void Config::setClickGuiBgGlow(bool b) {
+  if (g_clickGuiBgGlow == b) return;
+  g_clickGuiBgGlow = b;
+  save();
+}
+void Config::setUiFont(const std::string &family) {
+  if (family.empty() || g_uiFont == family) return;
+  g_uiFont = family;
+  save();
+}
+float Config::getClickGuiScale() { return g_clickGuiScale; }
+void Config::setClickGuiScale(float v) {
+  v = v < 0.8f ? 0.8f : (v > 1.5f ? 1.5f : v);
+  if (g_clickGuiScale == v) return;
+  g_clickGuiScale = v;
+  save();
+}
+bool Config::isOvCompact() { return g_ovCompact; }
+void Config::setOvCompact(bool b) {
+  if (g_ovCompact == b) return;
+  g_ovCompact = b;
   save();
 }
 bool Config::isOvShowTags() { return g_ovShowTags; }
@@ -2164,6 +2050,17 @@ void Config::setBetterTabBgColor(DWORD color) {
   g_betterTabBgColor = color & 0x00FFFFFF;
   save();
 }
+bool Config::isBetterTabTitleEnabled() { return g_betterTabTitleEnabled; }
+void Config::setBetterTabTitleEnabled(bool enabled) {
+  g_betterTabTitleEnabled = enabled;
+  save();
+}
+const std::string &Config::getBetterTabTitle() { return g_betterTabTitle; }
+void Config::setBetterTabTitle(const std::string &title) {
+  g_betterTabTitle = title;
+  save();
+}
+
 float Config::getBetterTabBgAlpha() { return g_betterTabBgAlpha; }
 void Config::setBetterTabBgAlpha(float alpha) {
   g_betterTabBgAlpha = std::clamp(alpha, 0.0f, 1.0f);
@@ -2231,10 +2128,35 @@ void Config::setAnticheatCheckSelfEnabled(bool e) {
   save();
 }
 int Config::getAnticheatVl() { return g_anticheatVl; }
+int Config::getAnticheatCheckVl(const char *check) {
+  int v = 0;
+  if (check) {
+    if (strcmp(check, "NoSlow") == 0) v = g_anticheatVlNoSlow;
+    else if (strcmp(check, "AutoBlock") == 0) v = g_anticheatVlAutoBlock;
+    else if (strcmp(check, "Eagle") == 0) v = g_anticheatVlEagle;
+    else if (strcmp(check, "Scaffold") == 0) v = g_anticheatVlScaffold;
+  }
+  return v > 0 ? v : g_anticheatVl;
+}
 void Config::setAnticheatVl(int vl) {
   g_anticheatVl = vl;
   save();
 }
+bool Config::isFpsBoostEnabled() { return g_fpsBoostEnabled; }
+void Config::setFpsBoostEnabled(bool b) { g_fpsBoostEnabled = b; save(); }
+bool Config::isFpsBoostEntityCull() { return g_fpsBoostEntityCull; }
+void Config::setFpsBoostEntityCull(bool b) { g_fpsBoostEntityCull = b; save(); }
+float Config::getFpsBoostEntityDistance() { return g_fpsBoostEntityDistance; }
+void Config::setFpsBoostEntityDistance(float v) { g_fpsBoostEntityDistance = v; save(); }
+bool Config::isFpsBoostTileCull() { return g_fpsBoostTileCull; }
+void Config::setFpsBoostTileCull(bool b) { g_fpsBoostTileCull = b; save(); }
+float Config::getFpsBoostTileDistance() { return g_fpsBoostTileDistance; }
+void Config::setFpsBoostTileDistance(float v) { g_fpsBoostTileDistance = v; save(); }
+bool Config::isFpsBoostOcclusion() { return g_fpsBoostOcclusion; }
+void Config::setFpsBoostOcclusion(bool b) { g_fpsBoostOcclusion = b; save(); }
+bool Config::isFpsBoostOcclusionPlayers() { return g_fpsBoostOcclusionPlayers; }
+void Config::setFpsBoostOcclusionPlayers(bool b) { g_fpsBoostOcclusionPlayers = b; save(); }
+
 int Config::getAnticheatCooldownSec() { return g_anticheatCooldownSec; }
 void Config::setAnticheatCooldownSec(int s) {
   g_anticheatCooldownSec = s;
@@ -2264,11 +2186,6 @@ void Config::setIrcAppearOffline(bool offline) {
 const std::string &Config::getIrcServerUrl() { return g_ircServerUrl; }
 void Config::setIrcServerUrl(const std::string &url) {
   g_ircServerUrl = url;
-  save();
-}
-const std::string &Config::getIrcSecretKey() { return g_ircSecretKey; }
-void Config::setIrcSecretKey(const std::string &secret) {
-  g_ircSecretKey = secret;
   save();
 }
 const std::string &Config::getIrcRanksUrl() { return g_ircRanksUrl; }

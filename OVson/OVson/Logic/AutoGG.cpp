@@ -1,4 +1,5 @@
 #include "AutoGG.h"
+#include "../Utils/ThreadTracker.h"
 #include "../Config/Config.h"
 #include "../Chat/ChatSDK.h"
 #include "../Render/NotificationManager.h"
@@ -22,7 +23,7 @@ namespace Logic {
 
             Logger::log(Config::DebugCategory::General, "AutoGG Triggered by chat: %s", chat.c_str());
 
-            std::thread([]() {
+            ThreadTracker::spawn("AutoGG.cpp:25", []() {
                 SafeGuard::installSehTranslator();
                 SafeGuard::run("AutoGG::worker", []() {
                     std::this_thread::sleep_for(std::chrono::milliseconds(500));
@@ -43,7 +44,7 @@ namespace Logic {
 
                     Render::NotificationManager::getInstance()->add("AutoGG", "Message sent: " + fullMsg, Render::NotificationType::Success);
                 });
-            }).detach();
+            });
         }
     }
 }

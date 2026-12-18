@@ -2,7 +2,9 @@
 #include "../Config/Config.h"
 #include "../Java.h"
 #include "../Utils/Logger.h"
+#include <algorithm>
 #include <cstdarg>
+#include <mutex>
 #include <vector>
 
 
@@ -80,7 +82,6 @@ static bool callAddChatMessage(const std::string &text) {
         "func_71410_x", "A", "()Lave;");
     jobject mcObj = getMc ? env->CallStaticObjectMethod(mcCls, getMc) : nullptr;
     if (mcObj) {
-      // 1. Direct thePlayer.addChatMessage
       jfieldID f_player = lc->GetFieldID(
           mcCls, "thePlayer", "Lnet/minecraft/client/entity/EntityPlayerSP;",
           "field_71439_g", "h", "Lbew;");
@@ -111,7 +112,6 @@ static bool callAddChatMessage(const std::string &text) {
         }
       }
 
-      // 2. ingameGUI.getChatGUI().printChatMessage
       jfieldID f_ingame = lc->GetFieldID(
           mcCls, "ingameGUI", "Lnet/minecraft/client/gui/GuiIngame;",
           "field_71456_v", "q", "Lavo;");
@@ -234,7 +234,7 @@ bool ChatSDK::showJsonMessage(const std::string &json,
       serCls = lc->GetClass("eu$a");
     }
     if (!serCls) {
-      jclass tmp = env->FindClass("eu$a");
+      jclass tmp = (Remap::active() ? nullptr : env->FindClass("eu$a"));
       if (tmp) {
         serCls = (jclass)env->NewGlobalRef(tmp);
         env->DeleteLocalRef(tmp);
@@ -242,7 +242,7 @@ bool ChatSDK::showJsonMessage(const std::string &json,
       if (env->ExceptionCheck()) env->ExceptionClear();
     }
     if (!serCls) {
-      jclass tmp = env->FindClass("net/minecraft/util/IChatComponent$Serializer");
+      jclass tmp = (Remap::active() ? nullptr : env->FindClass("net/minecraft/util/IChatComponent$Serializer"));
       if (tmp) {
         serCls = (jclass)env->NewGlobalRef(tmp);
         env->DeleteLocalRef(tmp);
@@ -260,7 +260,7 @@ bool ChatSDK::showJsonMessage(const std::string &json,
 
       for (const char *name : methodNames) {
         for (const char *sig : signatures) {
-          jsonToComp = env->GetStaticMethodID(serCls, name, sig);
+          jsonToComp = Remap::staticMethodID(env, serCls, name, sig);
           if (env->ExceptionCheck()) env->ExceptionClear();
           if (jsonToComp) break;
         }
@@ -407,17 +407,17 @@ bool ChatSDK::showTagsMessage(const std::string &msg, const std::vector<std::pai
   if (!setChatHoverEvent) setChatHoverEvent = lc->FindMethodBySignature(csCls, "(Lew;)Lez;");
 
   jclass heCls = lc->GetClass("net.minecraft.event.HoverEvent");
-  jmethodID heCtor = env->GetMethodID(heCls, "<init>", "(Lnet/minecraft/event/HoverEvent$Action;Lnet/minecraft/util/IChatComponent;)V");
+  jmethodID heCtor = Remap::methodID(env, heCls, "<init>", "(Lnet/minecraft/event/HoverEvent$Action;Lnet/minecraft/util/IChatComponent;)V");
   if (!heCtor) {
     if (env->ExceptionCheck()) env->ExceptionClear();
-    heCtor = env->GetMethodID(heCls, "<init>", "(Lew$a;Leu;)V");
+    heCtor = Remap::methodID(env, heCls, "<init>", "(Lew$a;Leu;)V");
   }
 
   jclass actionCls = lc->GetClass("net.minecraft.event.HoverEvent$Action");
-  jfieldID showTextField = env->GetStaticFieldID(actionCls, "SHOW_TEXT", "Lnet/minecraft/event/HoverEvent$Action;");
+  jfieldID showTextField = Remap::staticFieldID(env, actionCls, "SHOW_TEXT", "Lnet/minecraft/event/HoverEvent$Action;");
   if (!showTextField) {
     if (env->ExceptionCheck()) env->ExceptionClear();
-    showTextField = env->GetStaticFieldID(actionCls, "SHOW_TEXT", "Lew$a;");
+    showTextField = Remap::staticFieldID(env, actionCls, "SHOW_TEXT", "Lew$a;");
   }
 
   jobject showTextAction = nullptr;
@@ -695,7 +695,7 @@ std::vector<std::string> ChatSDK::getChatHistory(int maxCount) {
                 jclass compCls = env->GetObjectClass(comp);
                 jmethodID getUnfmt = lc->GetMethodID(compCls, "getUnformattedText",
                     "()Ljava/lang/String;", "func_150260_c", "c");
-                if (!getUnfmt) getUnfmt = env->GetMethodID(compCls, "getUnformattedText", "()Ljava/lang/String;");
+                if (!getUnfmt) getUnfmt = Remap::methodID(env, compCls, "getUnformattedText", "()Ljava/lang/String;");
                 if (getUnfmt) {
                     jstring jStr = (jstring)env->CallObjectMethod(comp, getUnfmt);
                     if (jStr) {
@@ -816,7 +816,7 @@ std::vector<std::string> ChatSDK::getNewMessages() {
     }
 
     if (history[0] == s_lastKnownMessage) {
-        return newMessages; // No new messages
+        return newMessages;
     }
 
     for (size_t i = 0; i < history.size(); ++i) {
@@ -831,7 +831,51 @@ std::vector<std::string> ChatSDK::getNewMessages() {
     return newMessages;
 }
 
+static std::mutex s_prefixMutex;
+static std::string s_prefix;  // empty: the default
+static std::vector<std::string> s_plainPrefixes;
+
+static std::string trimSpaces(const std::string &s) {
+  const size_t from = s.find_first_not_of(" \t");
+  return from == std::string::npos ? "" : s.substr(from, s.find_last_not_of(" \t") - from + 1);
+}
+
+void ChatSDK::setPrefix(const std::string &prefix) {
+  std::string plain;
+  for (size_t i = 0; i < prefix.size(); ++i) {
+    if ((unsigned char)prefix[i] == 0xC2 && i + 1 < prefix.size() &&
+        (unsigned char)prefix[i + 1] == 0xA7) {
+      i += 2;  // the code's letter too
+      continue;
+    }
+    plain += prefix[i];
+  }
+  plain = trimSpaces(plain);
+
+  std::lock_guard<std::mutex> lock(s_prefixMutex);
+  s_prefix = plain.empty() ? "" : prefix;
+  if (!plain.empty() &&
+      std::find(s_plainPrefixes.begin(), s_plainPrefixes.end(), plain) == s_plainPrefixes.end()) {
+    if (s_plainPrefixes.size() >= 32) s_plainPrefixes.erase(s_plainPrefixes.begin());
+    s_plainPrefixes.push_back(plain);
+  }
+}
+
+bool ChatSDK::isOwnMessage(const std::string &plainLine) {
+  if (plainLine.find("[OVson]") != std::string::npos) return true;
+  const std::string line = trimSpaces(plainLine);
+  std::lock_guard<std::mutex> lock(s_prefixMutex);
+  for (const std::string &p : s_plainPrefixes) {
+    if (line.compare(0, p.size(), p) == 0) return true;
+  }
+  return false;
+}
+
 std::string ChatSDK::formatPrefix() {
+  {
+    std::lock_guard<std::mutex> lock(s_prefixMutex);
+    if (!s_prefix.empty()) return s_prefix;
+  }
   const char *S = "\xC2\xA7";
   return std::string(S) + "0[" + S + "r" + S + "cO" + S + "6V" + S + "es" + S +
          "ao" + S + "bn" + S + "0]" + S + "r ";

@@ -1,9 +1,11 @@
 // this shit crashed the whole thing btw
 #include "MojangCape.h"
+#include "../Utils/ThreadTracker.h"
 #include "StatsTracker.internal.h"
 #include "../Config/Config.h"
 #include "../Java.h"
 #include "../Net/Http.h"
+#include "../Utils/Json.h"
 #include "../Utils/Logger.h"
 #include <atomic>
 #include <mutex>
@@ -116,7 +118,7 @@ static void startAsyncCapeFetch(const std::string& uuid) {
     s_lastFetchAttempt = now;
     s_capeFetchAttempted = true;
 
-    std::thread([uuid]() {
+    ThreadTracker::spawn("MojangCape.cpp:120", [uuid]() {
         std::string cleanUuid;
         for (char c : uuid) {
             if (c != '-') cleanUuid += c;
@@ -129,38 +131,24 @@ static void startAsyncCapeFetch(const std::string& uuid) {
         std::string url = "https://sessionserver.mojang.com/session/minecraft/profile/" + cleanUuid;
         std::string body;
         if (Http::get(url, body)) {
-            size_t valPos = body.find("\"value\"");
-            if (valPos != std::string::npos) {
-                size_t q1 = body.find('"', valPos + 7);
-                if (q1 != std::string::npos) {
-                    size_t q2 = body.find('"', q1 + 1);
-                    if (q2 != std::string::npos) {
-                        std::string b64 = body.substr(q1 + 1, q2 - (q1 + 1));
-                        std::string decoded = base64Decode(b64);
-                        size_t capePos = decoded.find("\"CAPE\"");
-                        if (capePos != std::string::npos) {
-                            size_t urlPos = decoded.find("\"url\"", capePos);
-                            if (urlPos != std::string::npos) {
-                                size_t uq1 = decoded.find('"', urlPos + 5);
-                                if (uq1 != std::string::npos) {
-                                    size_t uq2 = decoded.find('"', uq1 + 1);
-                                    if (uq2 != std::string::npos) {
-                                        std::string capeUrl = decoded.substr(uq1 + 1, uq2 - (uq1 + 1));
-                                        std::lock_guard<std::mutex> lock(s_capeMutex);
-                                        s_pendingCapeUrl = capeUrl;
-                                        Logger::info("[MojangCape] Retrieved authentic Mojang cape URL from API: %s", capeUrl.c_str());
-                                    }
-                                }
-                            }
-                        } else {
-                            Logger::info("[MojangCape] Mojang session profile contains no cape.");
-                        }
-                    }
+            // properties[].value = base64 of {"textures":{"CAPE":{"url":..}, ...}}
+            const auto profile = Json::parse(body);
+            std::string b64;
+            if (Json::findString(Json::root(profile), "value", b64)) {
+                const auto textures = Json::parse(base64Decode(b64));
+                const Json::Value *cape = Json::find(Json::root(textures), "CAPE");
+                std::string capeUrl;
+                if (Json::findString(cape, "url", capeUrl)) {
+                    std::lock_guard<std::mutex> lock(s_capeMutex);
+                    s_pendingCapeUrl = capeUrl;
+                    Logger::info("[MojangCape] Retrieved authentic Mojang cape URL from API: %s", capeUrl.c_str());
+                } else {
+                    Logger::info("[MojangCape] Mojang session profile contains no cape.");
                 }
             }
         }
         s_fetchingCape.store(false);
-    }).detach();
+    });
 }
 
 static jobject createTextureFromUrl(JNIEnv* env, const std::string& capeUrl) {
@@ -210,7 +198,7 @@ static jobject createTextureFromUrl(JNIEnv* env, const std::string& capeUrl) {
         env->DeleteLocalRef(texMgr);
         return nullptr;
     }
-    jmethodID readM = env->GetStaticMethodID(imageIOCls, "read", "(Ljava/net/URL;)Ljava/awt/image/BufferedImage;");
+    jmethodID readM = Remap::staticMethodID(env, imageIOCls, "read", "(Ljava/net/URL;)Ljava/awt/image/BufferedImage;");
     if (!readM) {
         if (env->ExceptionCheck()) env->ExceptionClear();
         env->DeleteLocalRef(imageIOCls);
@@ -228,8 +216,8 @@ static jobject createTextureFromUrl(JNIEnv* env, const std::string& capeUrl) {
     }
 
     jclass imgCls = env->GetObjectClass(img);
-    jmethodID getWidthM = env->GetMethodID(imgCls, "getWidth", "()I");
-    jmethodID getHeightM = env->GetMethodID(imgCls, "getHeight", "()I");
+    jmethodID getWidthM = Remap::methodID(env, imgCls, "getWidth", "()I");
+    jmethodID getHeightM = Remap::methodID(env, imgCls, "getHeight", "()I");
     int w = getWidthM ? env->CallIntMethod(img, getWidthM) : 0;
     int h = getHeightM ? env->CallIntMethod(img, getHeightM) : 0;
 
@@ -259,7 +247,7 @@ static jobject createTextureFromUrl(JNIEnv* env, const std::string& capeUrl) {
                             }
                         }
 
-                        jmethodID updateTex = lc->GetMethodID(dynTexClass, "updateDynamicTexture", "()V", "func_110564_a", "c", "()V");
+                        jmethodID updateTex = lc->GetMethodID(dynTexClass, "updateDynamicTexture", "()V", "func_110564_a", "d", "()V");
                         if (updateTex) {
                             env->CallVoidMethod(dynTex, updateTex);
                         }
@@ -464,7 +452,7 @@ void tick(JNIEnv* env) {
 
     if (!nicked && capeField) {
         jobject currentCape = env->GetObjectField(playerInfo, capeField);
-        if (currentCape && currentCape != s_realUserCapeLoc) {
+        if (currentCape && (!s_realUserCapeLoc || !env->IsSameObject(currentCape, s_realUserCapeLoc))) {
             if (s_realUserCapeLoc) env->DeleteGlobalRef(s_realUserCapeLoc);
             s_realUserCapeLoc = env->NewGlobalRef(currentCape);
             s_hasRealCape = true;
@@ -476,7 +464,7 @@ void tick(JNIEnv* env) {
     if (capeField && s_realUserCapeLoc) {
         if (enabled && nicked) {
             jobject currentCape = env->GetObjectField(playerInfo, capeField);
-            if (currentCape != s_realUserCapeLoc) {
+            if (!currentCape || !env->IsSameObject(currentCape, s_realUserCapeLoc)) {
                 if (!s_capeApplied && currentCape) {
                     if (s_originalCape) env->DeleteGlobalRef(s_originalCape);
                     s_originalCape = env->NewGlobalRef(currentCape);

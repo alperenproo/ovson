@@ -4,6 +4,7 @@
 #include "../Config/StatColors.h"
 #include "../Java.h"
 #include "../Logic/StatsTracker.h"
+#include "../Logic/TabNames.h"
 #include "../Services/UrchinService.h"
 #include "../Utils/BedwarsPrestiges.h"
 #include "../Utils/GlGuard.h"
@@ -57,6 +58,34 @@ static float g_colorSat = 0.0f;
 static float g_colorVal = 0.0f;
 static bool g_colorHsvInit = false;
 
+// editing the title text in the customize panel
+static bool g_titleEditing = false;
+static bool g_titleSelected = false;  // Ctrl+A
+static std::string g_titleBuffer;
+
+static void commitTitleEdit() {
+  if (!g_titleEditing) return;
+  g_titleEditing = false;
+  Config::setBetterTabTitle(g_titleBuffer);
+}
+
+static std::string betterTabTitleText() {
+  const std::string &src = g_titleEditing ? g_titleBuffer : Config::getBetterTabTitle();
+  std::string out;
+  out.reserve(src.size() + 8);
+  for (size_t i = 0; i < src.size(); ++i) {
+    char n = i + 1 < src.size() ? (char)tolower((unsigned char)src[i + 1]) : 0;
+    if (src[i] == '&' && n && strchr("0123456789abcdefklmnor", n)) {
+      out += "\xC2\xA7";
+      out += n;
+      ++i;
+      continue;
+    }
+    out += src[i];
+  }
+  return out;
+}
+
 static uint32_t hsvToColor(float hue, float saturation, float value) {
   const float c = value * saturation;
   const float hPrime = std::fmod(hue * 6.0f, 6.0f);
@@ -103,7 +132,7 @@ static void colorToHsv(uint32_t color, float &hue, float &saturation, float &val
 
 struct CustomizePanelLayout {
   float panelX = 0, panelY = 0;
-  float panelW = 250.0f, panelH = 196.0f;
+  float panelW = 250.0f, panelH = 222.0f;
   float headerH = 24.0f;
   float svX = 0, svY = 0, svW = 226.0f, svH = 56.0f;
   float hueX = 0, hueY = 0, hueW = 226.0f, hueH = 8.0f;
@@ -111,6 +140,9 @@ struct CustomizePanelLayout {
   float hexX = 0, hexY = 0, hexW = 66.0f, hexH = 15.0f;
   float opacLabelY = 0;
   float slX = 0, slY = 0, slW = 226.0f, slH = 6.0f;
+  float titleY = 0;
+  float tglX = 0, tglW = 22.0f, tglH = 12.0f;
+  float fldX = 0, fldW = 160.0f, fldH = 15.0f;
   float btnY = 0, btnH = 22.0f;
   float rBtnX = 0, rBtnW = 96.0f;
   float dBtnX = 0, dBtnW = 122.0f;
@@ -121,10 +153,9 @@ static CustomizePanelLayout getPanelLayout(float scaledWidth, float scaledHeight
                                            float scaledBoxW, float scaledBoxH) {
   CustomizePanelLayout l;
   l.panelW = 250.0f;
-  l.panelH = 196.0f;
+  l.panelH = 222.0f;
 
   if (g_customPanelX < 0.0f || g_customPanelY < 0.0f) {
-    // Default: centered horizontally, docked to bottom of screen
     l.panelX = std::floor((scaledWidth - l.panelW) / 2.0f);
     l.panelY = std::clamp(scaledHeight - l.panelH - 12.0f, 8.0f, (std::max)(8.0f, scaledHeight - l.panelH - 8.0f));
     g_customPanelX = l.panelX;
@@ -164,7 +195,15 @@ static CustomizePanelLayout getPanelLayout(float scaledWidth, float scaledHeight
   l.slW = l.svW;
   l.slH = 6.0f;
 
-  l.btnY = l.slY + l.slH + 11.0f;
+  l.titleY = l.slY + l.slH + 12.0f;
+  l.tglX = l.svX;
+  l.tglW = 22.0f;
+  l.tglH = 12.0f;
+  l.fldX = l.svX + 58.0f;
+  l.fldW = l.svW - 58.0f;
+  l.fldH = 15.0f;
+
+  l.btnY = l.titleY + l.fldH + 10.0f;
   l.btnH = 22.0f;
   l.rBtnX = l.svX;
   l.rBtnW = 96.0f;
@@ -175,6 +214,61 @@ static CustomizePanelLayout getPanelLayout(float scaledWidth, float scaledHeight
 }
 
 bool isResizeMode() { return g_resizeMode; }
+bool isEditingText() { return g_resizeMode && g_titleEditing; }
+
+bool handleKey(unsigned int msg, unsigned long long wParam) {
+  if (!g_resizeMode || !g_titleEditing) return false;
+  const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000);
+  if (msg == WM_KEYDOWN && ctrl && wParam == 'A') {
+    g_titleSelected = true;
+    return true;
+  }
+  if (g_titleSelected &&
+      ((msg == WM_CHAR && wParam >= 32) ||
+       (msg == WM_KEYDOWN && (wParam == VK_BACK || wParam == VK_DELETE ||
+                              (ctrl && wParam == 'V' && IsClipboardFormatAvailable(CF_UNICODETEXT)))))) {
+    g_titleSelected = false;
+    g_titleBuffer.clear();
+    if (msg == WM_KEYDOWN && wParam != 'V') return true;
+  }
+  if (msg == WM_KEYDOWN) {
+    if (wParam == VK_RETURN || wParam == VK_ESCAPE || wParam == VK_LEFT || wParam == VK_RIGHT)
+      g_titleSelected = false;
+    if (wParam == VK_RETURN) {
+      commitTitleEdit();
+    } else if (wParam == VK_ESCAPE) {
+      g_titleEditing = false;
+    } else if (wParam == VK_BACK) {
+      while (!g_titleBuffer.empty() && ((unsigned char)g_titleBuffer.back() & 0xC0) == 0x80)
+        g_titleBuffer.pop_back();
+      if (!g_titleBuffer.empty()) g_titleBuffer.pop_back();
+    } else if (wParam == 'V' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+      if (OpenClipboard(nullptr)) {
+        if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+          if (const wchar_t *w = (const wchar_t *)GlobalLock(h)) {
+            int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+            std::string s(n > 0 ? (size_t)n - 1 : 0, '\0');
+            if (n > 1) WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
+            for (char c : s)
+              if (c != '\r' && c != '\n' && g_titleBuffer.size() < 120) g_titleBuffer += c;
+            GlobalUnlock(h);
+          }
+        }
+        CloseClipboard();
+      }
+    }
+    return true;
+  }
+  if (msg == WM_CHAR) {
+    wchar_t ch = (wchar_t)wParam;
+    if (ch < 32 || ch == 127 || g_titleBuffer.size() >= 120) return true;
+    char buf[8];
+    int n = WideCharToMultiByte(CP_UTF8, 0, &ch, 1, buf, sizeof(buf), nullptr, nullptr);
+    if (n > 0) g_titleBuffer.append(buf, (size_t)n);
+    return true;
+  }
+  return msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP;
+}
 void setResizeMode(bool resize) { 
   if (g_resizeMode == resize) return;
   g_resizeMode = resize; 
@@ -192,6 +286,7 @@ void setResizeMode(bool resize) {
     colorToHsv(Config::getBetterTabBgColor(), g_colorHue, g_colorSat, g_colorVal);
     g_colorHsvInit = true;
   } else {
+    commitTitleEdit();
     g_resizingTab = false;
     g_draggingTab = false;
     g_draggingPanel = false;
@@ -241,8 +336,25 @@ void handleMouseClick(int btn, int state, int x, int y) {
   auto l = getPanelLayout(g_lastScaledWidth, g_lastScaledHeight, startX, startY, scaledBoxW, scaledBoxH);
 
   if (state == 1) { // mouse down
+    const bool onField = mx >= l.fldX && mx <= l.fldX + l.fldW && my >= l.titleY && my <= l.titleY + l.fldH;
+    if (!onField) commitTitleEdit();
+
     if (mx >= l.panelX && mx <= l.panelX + l.panelW &&
         my >= l.panelY && my <= l.panelY + l.panelH) {
+
+      g_titleSelected = false;
+      if (onField) {
+        if (!g_titleEditing) {
+          g_titleEditing = true;
+          g_titleBuffer = Config::getBetterTabTitle();
+        }
+        return;
+      }
+
+      if (mx >= l.tglX && mx < l.fldX - 4.0f && my >= l.titleY - 1.0f && my <= l.titleY + l.fldH + 1.0f) {
+        Config::setBetterTabTitleEnabled(!Config::isBetterTabTitleEnabled());
+        return;
+      }
 
       if (mx >= l.dBtnX && mx <= l.dBtnX + l.dBtnW && my >= l.btnY && my <= l.btnY + l.btnH) {
         setResizeMode(false);
@@ -255,6 +367,9 @@ void handleMouseClick(int btn, int state, int x, int y) {
         Config::setBetterTabY(-1.0f);
         Config::setBetterTabBgColor(0x000000);
         Config::setBetterTabBgAlpha(0.5f);
+        Config::setBetterTabTitleEnabled(true);
+        Config::setBetterTabTitle("OVSON OVERLAY - PLAYING BEDWARS ON HYPIXEL.NET");
+        g_titleEditing = false;
         colorToHsv(0x000000, g_colorHue, g_colorSat, g_colorVal);
         Config::saveNow();
         return;
@@ -483,7 +598,7 @@ static void ensureFontMethods(JNIEnv *env) {
     return;
   jclass fontCls = lc->GetClass("net.minecraft.client.gui.FontRenderer");
   if (!fontCls) {
-    fontCls = env->FindClass("avn");
+    fontCls = (Remap::active() ? nullptr : env->FindClass("avn"));
     if (env->ExceptionCheck())
       env->ExceptionClear();
   }
@@ -532,7 +647,7 @@ static void ensureMcFields(JNIEnv *env) {
     return;
   jclass mcCls = lc->GetClass("net.minecraft.client.Minecraft");
   if (!mcCls) {
-    mcCls = env->FindClass("ave");
+    mcCls = (Remap::active() ? nullptr : env->FindClass("ave"));
     if (env->ExceptionCheck())
       env->ExceptionClear();
   }
@@ -566,7 +681,7 @@ static void ensureMcFields(JNIEnv *env) {
 
   for (const char *fn : frNames) {
     for (const char *fs : frSigs) {
-      jfieldID fid = env->GetFieldID(g_jc.mcCls, fn, fs);
+      jfieldID fid = Remap::fieldID(env, g_jc.mcCls, fn, fs);
       if (fid) {
         if (mcObj) {
           jobject testFr = env->GetObjectField(mcObj, fid);
@@ -633,7 +748,7 @@ static void ensureMcFields(JNIEnv *env) {
   jclass worldCls =
       lc->GetClass("net.minecraft.client.multiplayer.WorldClient");
   if (!worldCls) {
-    worldCls = env->FindClass("bdb");
+    worldCls = (Remap::active() ? nullptr : env->FindClass("bdb"));
     if (env->ExceptionCheck())
       env->ExceptionClear();
   }
@@ -645,7 +760,7 @@ static void ensureMcFields(JNIEnv *env) {
 
   jclass sbCls = lc->GetClass("net.minecraft.scoreboard.Scoreboard");
   if (!sbCls) {
-    sbCls = env->FindClass("auo");
+    sbCls = (Remap::active() ? nullptr : env->FindClass("auo"));
     if (env->ExceptionCheck())
       env->ExceptionClear();
   }
@@ -663,7 +778,7 @@ static void ensureMcFields(JNIEnv *env) {
 
   jclass scoreCls = lc->GetClass("net.minecraft.scoreboard.Score");
   if (!scoreCls) {
-    scoreCls = env->FindClass("aum");
+    scoreCls = (Remap::active() ? nullptr : env->FindClass("aum"));
     if (env->ExceptionCheck())
       env->ExceptionClear();
   }
@@ -675,7 +790,7 @@ static void ensureMcFields(JNIEnv *env) {
   g_jc.m_getNet =
       lc->GetMethodID(g_jc.mcCls, "getNetHandler",
                       "()Lnet/minecraft/client/network/NetHandlerPlayClient;",
-                      "func_147114_u", "ay", "()Lbcy;");
+                      "func_147114_u", "u", "()Lbcy;");
   if (!g_jc.m_getNet) {
     env->ExceptionClear();
     g_jc.m_getNet = lc->FindMethodBySignature(
@@ -693,7 +808,7 @@ static void ensureMcFields(JNIEnv *env) {
   jclass nhCls =
       lc->GetClass("net.minecraft.client.network.NetHandlerPlayClient");
   if (!nhCls) {
-    nhCls = env->FindClass("bcy");
+    nhCls = (Remap::active() ? nullptr : env->FindClass("bcy"));
     if (env->ExceptionCheck())
       env->ExceptionClear();
   }
@@ -714,7 +829,7 @@ static void ensureMcFields(JNIEnv *env) {
       if (dummyGs) {
         jclass gsCls = env->GetObjectClass(dummyGs);
         g_jc.f_guiScale =
-            lc->GetFieldID(gsCls, "guiScale", "I", "field_71454_cg", "aB");
+            lc->GetFieldID(gsCls, "guiScale", "I", "field_74335_Z", "aL");
         if (!g_jc.f_guiScale) {
           env->ExceptionClear();
         }
@@ -739,14 +854,14 @@ static void ensureMcFields(JNIEnv *env) {
     g_jc.srCls = lc->GetClass("net.minecraft.client.gui.ScaledResolution");
     if (!g_jc.srCls) {
       if (env->ExceptionCheck()) env->ExceptionClear();
-      g_jc.srCls = env->FindClass("avr");
+      g_jc.srCls = (Remap::active() ? nullptr : env->FindClass("avr"));
     }
     if (g_jc.srCls) {
       g_jc.srCls = (jclass)env->NewGlobalRef(g_jc.srCls);
       g_jc.m_srCtor = lc->GetMethodID(g_jc.srCls, "<init>", "(Lnet/minecraft/client/Minecraft;)V", "<init>", "(Lnet/minecraft/client/Minecraft;)V");
       if (!g_jc.m_srCtor) {
           if (env->ExceptionCheck()) env->ExceptionClear();
-          g_jc.m_srCtor = env->GetMethodID(g_jc.srCls, "<init>", "(Lave;)V");
+          g_jc.m_srCtor = Remap::methodID(env, g_jc.srCls, "<init>", "(Lave;)V");
       }
       g_jc.m_srGetScaleFactor = lc->GetMethodID(g_jc.srCls, "getScaleFactor", "()I", "func_78325_e", "e");
     }
@@ -758,7 +873,7 @@ static void ensureMcFields(JNIEnv *env) {
   jclass npiCls =
       lc->GetClass("net.minecraft.client.network.NetworkPlayerInfo");
   if (!npiCls) {
-    npiCls = env->FindClass("bdc");
+    npiCls = (Remap::active() ? nullptr : env->FindClass("bdc"));
     if (env->ExceptionCheck())
       env->ExceptionClear();
   }
@@ -787,7 +902,7 @@ static void ensureMcFields(JNIEnv *env) {
     }
 
     g_jc.f_responseTime =
-        lc->GetFieldID(npiCls, "responseTime", "I", "field_178867_h", "h", "I");
+        lc->GetFieldID(npiCls, "responseTime", "I", "field_78829_b", "c", "I");
     g_jc.m_getResponseTime = lc->GetMethodID(npiCls, "getResponseTime", "()I",
                                              "func_178835_l", nullptr);
     if (env->ExceptionCheck())
@@ -819,7 +934,7 @@ static void ensureMcFields(JNIEnv *env) {
 
   jclass rlClass = lc->GetClass("net.minecraft.util.ResourceLocation");
   if (!rlClass) {
-    rlClass = env->FindClass("jy");
+    rlClass = (Remap::active() ? nullptr : env->FindClass("jy"));
     if (env->ExceptionCheck())
       env->ExceptionClear();
   }
@@ -844,7 +959,7 @@ static void ensureMcFields(JNIEnv *env) {
   jclass tmCls =
       lc->GetClass("net.minecraft.client.renderer.texture.TextureManager");
   if (!tmCls) {
-    tmCls = env->FindClass("bmj");
+    tmCls = (Remap::active() ? nullptr : env->FindClass("bmj"));
     if (env->ExceptionCheck())
       env->ExceptionClear();
   }
@@ -942,7 +1057,7 @@ void init() {
 
 struct RenderCtx {
   JNIEnv *env = nullptr;
-  jobject mc = nullptr;           // local ref (i dont beat my girl)
+  jobject mc = nullptr;           // local ref (i dont beat my girl) (nvm)
   jobject fontRenderer = nullptr; // local ref
   int guiScale = 0;
 };
@@ -1011,6 +1126,47 @@ static void clearStringCache(JNIEnv *env) {
 static GLuint g_fontTextureId = 0;
 static jobject s_lastFontRenderer = nullptr;
 
+static GLuint resolveFontTextureGlId(JNIEnv *env, jobject tm, jobject loc) {
+  if (!env || !tm || !loc || !g_jc.m_tm_getTexture)
+    return 0;
+  jobject texObj = env->CallObjectMethod(tm, g_jc.m_tm_getTexture, loc);
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return 0;
+  }
+  if (!texObj)
+    return 0;
+
+  GLuint id = 0;
+  jclass texCls = env->GetObjectClass(texObj);
+  if (texCls) {
+    jmethodID mGetId = Remap::methodID(env, texCls, "getGlTextureId", "()I");
+    if (!mGetId) {
+      if (env->ExceptionCheck())
+        env->ExceptionClear();
+      mGetId = Remap::methodID(env, texCls, "func_110552_b", "()I");
+    }
+    if (!mGetId) {
+      if (env->ExceptionCheck())
+        env->ExceptionClear();
+      mGetId = Remap::methodID(env, texCls, "b", "()I");
+    }
+    if (env->ExceptionCheck())
+      env->ExceptionClear();
+    if (mGetId) {
+      jint v = env->CallIntMethod(texObj, mGetId);
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+      } else if (v > 0) {
+        id = static_cast<GLuint>(v);
+      }
+    }
+    env->DeleteLocalRef(texCls);
+  }
+  env->DeleteLocalRef(texObj);
+  return id;
+}
+
 static void updateFontTexture(RenderCtx &ctx) {
   if (!ctx.env || !ctx.mc || !ctx.fontRenderer || !g_jc.f_renderEngine || !g_jc.m_bindTexture || !g_jc.f_locationFontTexture)
     return;
@@ -1023,14 +1179,22 @@ static void updateFontTexture(RenderCtx &ctx) {
     if (ctx.env->ExceptionCheck()) {
       ctx.env->ExceptionClear();
     } else {
-      GLint bound = 0;
-      glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
-      if (bound > 0) {
-        GLuint newId = static_cast<GLuint>(bound);
+      GLuint newId = resolveFontTextureGlId(ctx.env, tm, loc);
+      if (newId == 0) {
+        GLint bound = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+        if (bound > 0) {
+          newId = static_cast<GLuint>(bound);
+        }
+      }
+      if (newId > 0) {
         if (g_fontTextureId != 0 && newId != g_fontTextureId) {
           clearStringCache(ctx.env);
         }
         g_fontTextureId = newId;
+      }
+      if (g_fontTextureId != 0) {
+        glBindTexture(GL_TEXTURE_2D, g_fontTextureId);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
       }
@@ -1041,7 +1205,29 @@ static void updateFontTexture(RenderCtx &ctx) {
 }
 
 static void bindFontTexture(RenderCtx &ctx) {
-  updateFontTexture(ctx);
+  if (g_fontTextureId == 0) {
+    updateFontTexture(ctx);
+    return;
+  }
+  if (!ctx.env || !ctx.mc || !ctx.fontRenderer || !g_jc.f_renderEngine || !g_jc.m_bindTexture || !g_jc.f_locationFontTexture) {
+    glBindTexture(GL_TEXTURE_2D, g_fontTextureId);
+    return;
+  }
+  jobject loc = ctx.env->GetObjectField(ctx.fontRenderer, g_jc.f_locationFontTexture);
+  if (loc) {
+    jobject tm = ctx.env->GetObjectField(ctx.mc, g_jc.f_renderEngine);
+    if (tm) {
+      ctx.env->CallVoidMethod(tm, g_jc.m_bindTexture, loc);
+      if (ctx.env->ExceptionCheck()) {
+        ctx.env->ExceptionClear();
+      }
+      ctx.env->DeleteLocalRef(tm);
+    }
+    ctx.env->DeleteLocalRef(loc);
+  }
+  glBindTexture(GL_TEXTURE_2D, g_fontTextureId);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 }
 
 static void drawString(RenderCtx &ctx, const std::string &text, float x,
@@ -1202,17 +1388,17 @@ GLuint resolveSkinTexId(JNIEnv *env, jobject tm, jobject npi,
     jclass realCls = env->GetObjectClass(texObj);
     if (realCls) {
       g_jc.m_tex_getGlTextureId =
-          env->GetMethodID(realCls, "getGlTextureId", "()I");
+          Remap::methodID(env, realCls, "getGlTextureId", "()I");
       if (!g_jc.m_tex_getGlTextureId) {
         if (env->ExceptionCheck())
           env->ExceptionClear();
         g_jc.m_tex_getGlTextureId =
-            env->GetMethodID(realCls, "func_110552_b", "()I");
+            Remap::methodID(env, realCls, "func_110552_b", "()I");
       }
       if (!g_jc.m_tex_getGlTextureId) {
         if (env->ExceptionCheck())
           env->ExceptionClear();
-        g_jc.m_tex_getGlTextureId = env->GetMethodID(realCls, "b", "()I");
+        g_jc.m_tex_getGlTextureId = Remap::methodID(env, realCls, "b", "()I");
       }
       static std::atomic<bool> s_loggedCls{false};
       if (!s_loggedCls.exchange(true)) {
@@ -1770,6 +1956,86 @@ static void renderCustomizePanel(RenderCtx &ctx, const CustomizePanelLayout &l, 
   }
   glEnd();
 
+  {
+    resetGLState();
+    glDisable(GL_TEXTURE_2D);
+    const bool titleOn = Config::isBetterTabTitleEnabled();
+    const float sy = l.titleY + (l.fldH - l.tglH) / 2.0f;
+    float ar2 = ((accentCol >> 16) & 0xFF) / 255.0f;
+    float ag2 = ((accentCol >> 8) & 0xFF) / 255.0f;
+    float ab2 = (accentCol & 0xFF) / 255.0f;
+    if (titleOn) glColor4f(ar2, ag2, ab2, 1.0f);
+    else glColor4f(0.22f, 0.24f, 0.29f, 1.0f);
+    glBegin(GL_QUADS);
+    glVertex2f(l.tglX, sy);
+    glVertex2f(l.tglX + l.tglW, sy);
+    glVertex2f(l.tglX + l.tglW, sy + l.tglH);
+    glVertex2f(l.tglX, sy + l.tglH);
+    glEnd();
+    const float knob = l.tglH - 4.0f;
+    const float kx = titleOn ? l.tglX + l.tglW - knob - 2.0f : l.tglX + 2.0f;
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    glBegin(GL_QUADS);
+    glVertex2f(kx, sy + 2.0f);
+    glVertex2f(kx + knob, sy + 2.0f);
+    glVertex2f(kx + knob, sy + 2.0f + knob);
+    glVertex2f(kx, sy + 2.0f + knob);
+    glEnd();
+
+    const bool hField = g_mouseX >= l.fldX && g_mouseX <= l.fldX + l.fldW &&
+                        g_mouseY >= l.titleY && g_mouseY <= l.titleY + l.fldH;
+    glColor4f(0.12f, 0.14f, 0.18f, 1.0f);
+    glBegin(GL_QUADS);
+    glVertex2f(l.fldX, l.titleY);
+    glVertex2f(l.fldX + l.fldW, l.titleY);
+    glVertex2f(l.fldX + l.fldW, l.titleY + l.fldH);
+    glVertex2f(l.fldX, l.titleY + l.fldH);
+    glEnd();
+    if (g_titleEditing && g_titleSelected) {
+      glColor4f(ar2, ag2, ab2, 0.45f);
+      glBegin(GL_QUADS);
+      glVertex2f(l.fldX + 2.0f, l.titleY + 2.0f);
+      glVertex2f(l.fldX + l.fldW - 2.0f, l.titleY + 2.0f);
+      glVertex2f(l.fldX + l.fldW - 2.0f, l.titleY + l.fldH - 2.0f);
+      glVertex2f(l.fldX + 2.0f, l.titleY + l.fldH - 2.0f);
+      glEnd();
+    }
+    if (g_titleEditing) glColor4f(ar2, ag2, ab2, 1.0f);
+    else glColor4f(1.0f, 1.0f, 1.0f, hField ? 0.6f : 0.35f);
+    glLineWidth(1.0f);
+    glBegin(GL_LINE_LOOP);
+    glVertex2f(l.fldX, l.titleY);
+    glVertex2f(l.fldX + l.fldW, l.titleY);
+    glVertex2f(l.fldX + l.fldW, l.titleY + l.fldH);
+    glVertex2f(l.fldX, l.titleY + l.fldH);
+    glEnd();
+
+    drawString(ctx, titleOn ? "\xC2\xA7" "fTitle" : "\xC2\xA7" "7Title", l.tglX + l.tglW + 5.0f,
+               l.titleY + 4.0f, 0xFFFFFFFF);
+
+    std::string shown = g_titleEditing ? g_titleBuffer : Config::getBetterTabTitle();
+    const size_t maxBytes = (size_t)(std::max)(4.0f, (l.fldW - 10.0f) / 5.0f);
+    if (shown.size() > maxBytes) {
+      size_t cut = shown.size() - maxBytes;
+      while (cut < shown.size() && ((unsigned char)shown[cut] & 0xC0) == 0x80) ++cut;
+      shown = shown.substr(cut);
+    }
+    std::string safe;
+    for (size_t i = 0; i < shown.size(); ++i) {
+      if ((unsigned char)shown[i] == 0xC2 && i + 1 < shown.size() && (unsigned char)shown[i + 1] == 0xA7) {
+        safe += '&';
+        ++i;
+        continue;
+      }
+      safe += shown[i];
+    }
+    if (g_titleEditing && (GetTickCount64() / 500) % 2 == 0) safe += "_";
+    if (safe.empty() && !g_titleEditing) safe = "(empty)";
+    drawString(ctx, (g_titleEditing ? "\xC2\xA7" "f" : (titleOn ? "\xC2\xA7" "7" : "\xC2\xA7" "8")) + safe,
+               l.fldX + 4.0f, l.titleY + 4.0f, 0xFFFFFFFF);
+    resetGLState();
+  }
+
   bool hReset = (g_mouseX >= l.rBtnX && g_mouseX <= l.rBtnX + l.rBtnW &&
                  g_mouseY >= l.btnY && g_mouseY <= l.btnY + l.btnH);
   if (hReset) {
@@ -2081,8 +2347,13 @@ void render(void *hdcPtr) {
                         }
                         name = stripped;
                       }
+                      const bool isViewer =
+                          !OVson::TabNames::replayName(ctx.env, npi, name);
+                      cleanNameForMatching = name;
+                      for (char &c : cleanNameForMatching)
+                        if (c >= 'A' && c <= 'Z') c += 32;
 
-                      if (cleanNameForMatching.empty() ||
+                      if (isViewer || cleanNameForMatching.empty() ||
                           seenNames.count(cleanNameForMatching)) {
                         ctx.env->DeleteLocalRef(gp);
                         ctx.env->DeleteLocalRef(npi);
@@ -2613,6 +2884,11 @@ void render(void *hdcPtr) {
     totalWidth += spacing * (activeIdx.size() - 1);
   float padding = 8.0f;
   float boxWidth = std::floor(totalWidth + padding * 2.0f);
+  const std::string titleText = betterTabTitleText();
+  const bool showTitle = Config::isBetterTabTitleEnabled() && (!titleText.empty() || g_titleEditing);
+  const int titleW = showTitle ? measure(ctx, titleText) : 0;
+  if (showTitle && std::floor(titleW + padding * 2.0f) > boxWidth)
+    boxWidth = std::floor(titleW + padding * 2.0f);  // a long custom title widens the box
   for (const std::string &fl : footerLines) {
     float fw = (float)measure(ctx, fl);
     if (std::floor(fw + padding * 2.0f) > boxWidth)
@@ -2621,7 +2897,7 @@ void render(void *hdcPtr) {
 
   float rowHeight = 10.0f;
   float headerHeight = 12.0f;
-  float titleHeight = 14.0f;
+  float titleHeight = showTitle ? 14.0f : 0.0f;
   float boxHeight = std::floor(titleHeight + headerHeight +
                                (rows.size() * rowHeight) + padding * 1.5f);
   if (!footerLines.empty())
@@ -2688,12 +2964,12 @@ void render(void *hdcPtr) {
 
   float currentY = startY + padding;
 
-  std::string titleText = "OVSON OVERLAY - PLAYING BEDWARS ON HYPIXEL.NET";
-  int tw = measure(ctx, titleText);
-  uint32_t rainbow = getRainbow(2.0f);
-  float titleX = std::floor(startX + (boxWidth - tw) / 2.0f);
-  drawString(ctx, titleText, titleX, currentY, rainbow);
-  drawString(ctx, titleText, titleX + 0.5f, currentY, rainbow);
+  if (showTitle) {
+    uint32_t rainbow = getRainbow(2.0f);
+    float titleX = std::floor(startX + (boxWidth - titleW) / 2.0f);
+    drawString(ctx, titleText, titleX, currentY, rainbow);
+    drawString(ctx, titleText, titleX + 0.5f, currentY, rainbow);
+  }
   currentY += titleHeight;
 
   float currentX = startX + padding;

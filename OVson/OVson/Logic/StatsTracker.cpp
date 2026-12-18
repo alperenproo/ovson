@@ -1,5 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include "StatsTracker.h"
+#include "TabNames.h"
+#include "TeamColors.h"
 #include "StatsTracker.internal.h"
 
 #include "../Chat/ChatSDK.h"
@@ -9,6 +11,7 @@
 #include "../Services/SeraphService.h"
 #include "../Services/UrchinService.h"
 #include "../Utils/ChatBypasser.h"
+#include "../Utils/LobbyDebug.h"
 #include "../Utils/Logger.h"
 #include "../Utils/NumberDenicker.h"
 #include "../Utils/ColoredHitboxes.h"
@@ -118,7 +121,7 @@ std::string getRealLocalUsername(bool forceRefresh) {
             if (detectedName.empty()) {
               const char *nameMethods[] = {"getName", "func_70005_c_", "e_", "h_", "f_", "g_", "i_", "j_", "k_", nullptr};
               for (int i = 0; nameMethods[i]; i++) {
-                jmethodID m_getName = env->GetMethodID(playerClass, nameMethods[i], "()Ljava/lang/String;");
+                jmethodID m_getName = Remap::methodID(env, playerClass, nameMethods[i], "()Ljava/lang/String;");
                 if (env->ExceptionCheck()) env->ExceptionClear();
                 else if (m_getName) {
                   jstring js = (jstring)env->CallObjectMethod(player, m_getName);
@@ -162,7 +165,7 @@ std::string getRealLocalUsername(bool forceRefresh) {
             if (!getUsername) {
               const char *userMethods[] = {"getUsername", "func_111285_a", "c", nullptr};
               for (int i = 0; userMethods[i]; i++) {
-                getUsername = env->GetMethodID(sessClass, userMethods[i], "()Ljava/lang/String;");
+                getUsername = Remap::methodID(env, sessClass, userMethods[i], "()Ljava/lang/String;");
                 if (env->ExceptionCheck()) env->ExceptionClear();
                 else if (getUsername) break;
               }
@@ -211,7 +214,6 @@ std::unordered_map<std::string, int> g_teamProbeTries;
 bool g_teamReportSent = false;
 
 std::unordered_set<std::string> g_processedPlayers;
-std::unordered_set<std::string> g_queuedPlayers;
 std::unordered_set<std::string> g_alertedPlayers;
 std::mutex g_alertedMutex;
 std::mutex g_queueMutex;
@@ -240,8 +242,9 @@ std::recursive_mutex g_statsMutex;
 std::unordered_map<std::string, std::string> g_nickToRealMap;
 std::mutex g_nickMapMutex;
 
-std::unordered_map<std::string, std::string> g_playerTeamColor;
 std::unordered_map<std::string, Hypixel::PlayerStats> g_pendingStatsMap;
+std::unordered_map<std::string, WaitingStats> g_waitingStats;
+std::unordered_map<std::string, std::vector<std::string>> g_printedPartial;
 std::mutex g_pendingStatsMutex;
 float g_jniLatency = 0.0f;
 float g_apiLatency = 0.0f;
@@ -252,11 +255,13 @@ std::mutex g_footerMutex;
 void initialize() {
   g_initialized = true;
   g_bootstrapStartTick = (ULONGLONG)GetTickCount64();
+  LobbyDebug::event("TRACKER_INIT", "OVson::initialize() called (g_initialized=1)");
 }
 
 void shutdown() {
   if (!g_initialized)
     return;
+  LobbyDebug::event("TRACKER_SHUTDOWN", "OVson::shutdown() called");
   g_initialized = false;
   {
     std::lock_guard<std::recursive_mutex> lock(g_statsMutex);
@@ -264,12 +269,11 @@ void shutdown() {
   }
   g_onlinePlayers.clear();
   g_processedPlayers.clear();
-  {
-    std::lock_guard<std::mutex> qlock(g_queueMutex);
-    g_queuedPlayers.clear();
-  }
   g_activeFetches.clear();
-  g_playerTeamColor.clear();
+  teamColors().clearTeams();
+
+  TabNames::setShown(false);
+  TabNames::restoreAll(lc->getEnvForCleanup());
 
   JNIEnv *env = lc->getEnv();
   if (env) {
@@ -334,7 +338,6 @@ void clearAllCaches() {
     std::lock_guard<std::mutex> qlock(g_queueMutex);
     g_onlinePlayers.clear();
     g_processedPlayers.clear();
-    g_queuedPlayers.clear();
   }
   {
     std::lock_guard<std::mutex> aLock(g_activeFetchesMutex);
@@ -343,6 +346,8 @@ void clearAllCaches() {
   {
     std::lock_guard<std::mutex> pLock(g_pendingStatsMutex);
     g_pendingStatsMap.clear();
+    g_waitingStats.clear();
+    g_printedPartial.clear();
   }
   {
     std::lock_guard<std::mutex> rLock(g_retryMutex);
@@ -354,9 +359,9 @@ void clearAllCaches() {
     std::lock_guard<std::mutex> lock(g_alertedMutex);
     g_alertedPlayers.clear();
   }
-  g_playerTeamColor.clear();
+  teamColors().clear();
+  TabNames::clearReplayNames();
   g_localTeam.clear();
-  g_helmetTeamSet.clear();
   g_manualPushedPlayers.clear();
   g_forceChatOutputPlayers.clear();
   g_chatPrintedPlayers.clear();

@@ -1,5 +1,6 @@
 #pragma once
 #include "../Java.h"
+#include "TeamColors.h"
 #include "../Services/Hypixel.h"
 #include "StatsTracker.h"
 #include <Windows.h>
@@ -99,7 +100,6 @@ extern std::unordered_map<std::string, int> g_teamProbeTries;
 extern bool g_teamReportSent;
 
 extern std::unordered_set<std::string> g_processedPlayers;
-extern std::unordered_set<std::string> g_queuedPlayers;
 extern std::unordered_set<std::string> g_alertedPlayers;
 extern std::mutex g_alertedMutex;
 extern std::mutex g_queueMutex;
@@ -116,9 +116,16 @@ extern std::unordered_set<std::string> g_eliminatedPlayers;
 extern std::mutex g_eliminatedMutex;
 extern std::unordered_map<std::string, std::string> g_playerUuidMap;
 extern std::mutex g_uuidMapMutex;
-extern std::unordered_set<std::string> g_helmetTeamSet;
 extern std::unordered_map<std::string, Hypixel::PlayerStats> g_pendingStatsMap;
 extern std::mutex g_pendingStatsMutex;
+
+constexpr ULONGLONG TAG_WAIT_MS = 5000;
+struct WaitingStats {
+  Hypixel::PlayerStats stats;
+  ULONGLONG showAt = 0;
+};
+extern std::unordered_map<std::string, WaitingStats> g_waitingStats;
+extern std::unordered_map<std::string, std::vector<std::string>> g_printedPartial;
 
 void updateTeamsFromScoreboard();
 std::string resolveTeamForName(const std::string &name);
@@ -130,6 +137,7 @@ void setTeamColorSticky(const std::string &name, const std::string &team, bool f
 bool isRealBedwarsTeam(const std::string &t);
 std::string teamFromColorCode(char code);
 std::string closestTeamColor(int color);
+std::string teamFromLeatherArmor(JNIEnv *env, jobject player, int *colorOut = nullptr);
 void detectTeamsFromLine(const std::string &chat);
 const char *mcColorForTeam(const std::string &team);
 const char *teamInitial(const std::string &team);

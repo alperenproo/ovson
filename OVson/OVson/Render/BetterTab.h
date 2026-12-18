@@ -10,6 +10,8 @@ void drawStringWithShadow(const std::string &text, float x, float y,
 int getStringWidth(const std::string &text);
 
 bool isResizeMode();
+bool isEditingText();
+bool handleKey(unsigned int msg, unsigned long long wParam);
 void setResizeMode(bool resize);
 void handleMouseClick(int btn, int state, int x, int y);
 void handleMouseMove(int x, int y);

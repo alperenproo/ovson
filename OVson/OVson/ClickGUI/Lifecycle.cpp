@@ -1,13 +1,16 @@
+#include "ClickGUI_Bridge.h"
 #include "ClickGUI.h"
 #include "State.h"
 #include "Helpers.h"
 #include "../Config/Config.h"
+#include "../Logic/StatsTracker.h"
 #include "../Render/BetterTab.h"
 #include "../Render/StatsOverlay.h"
 #include "../Render/NotificationManager.h"
 #include "../Utils/SensitivityFix.h"
 #include "../Utils/Timer.h"
 #include <Windows.h>
+#include <atomic>
 #include <string>
 
 namespace Render {
@@ -58,11 +61,13 @@ void ClickGUI::setOpen(bool open) {
     FocusFix::setIngameFocus(false);
   } else {
     ClickGUIHelpers::cancelInlineEditors();
+    ClickGUIBridge::commitInput();
     if (s_typingNickRollTarget) {
       Config::setNickRollTargetWord(s_nickRollTargetInput);
       s_nickRollTargetInput = Config::getNickRollTargetWord();
       s_typingNickRollTarget = false;
     }
+    stopTyping();
     if (isIngame()) {
       FocusFix::setIngameFocus(true);
       if (!BetterTab::isResizeMode()) {
@@ -81,13 +86,25 @@ void ClickGUI::toggle() {
   setOpen(!s_open);
 }
 
+static std::atomic<bool> s_textFocused{false};
+
+bool ClickGUI::isTextFocused() { return s_textFocused.load(); }
+
 void ClickGUI::updateInput(HWND hwnd) {
+  const bool typing = s_open ? isTypingNative() || ClickGUIBridge::isTyping()
+                             : OVson::isChatOpen();
+  s_textFocused.store(typing);
   if (hwnd && GetForegroundWindow() != hwnd) {
+    s_textFocused.store(false);
     s_lastInsert = false;
     return;
   }
   int key = Config::getClickGuiKey();
   bool down = (GetAsyncKeyState(key) & 0x8000) != 0;
+  if (typing) {  // the key may be a character of the text
+    s_lastInsert = down;
+    return;
+  }
   if (down && !s_lastInsert) {
     if (Config::isClickGuiOn()) {
       toggle();

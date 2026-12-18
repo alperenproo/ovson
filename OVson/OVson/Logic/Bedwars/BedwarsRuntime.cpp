@@ -1,6 +1,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "BedwarsRuntime.h"
+#include "../TabNames.h"
+#include "../TeamColors.h"
 
 #include "BedwarsConfig.h"
 #include "../../Config/Config.h"
@@ -255,53 +257,14 @@ void detectLocalTeamFromArmor(JNIEnv *env, jobject localPlayer) {
   std::string myName = !g_localName.empty() ? g_localName : getRealLocalUsername();
   if (!env || !localPlayer || !lc || myName.empty())
     return;
-  if (!g_localTeam.empty() && g_helmetTeamSet.find(myName) != g_helmetTeamSet.end())
+  if (!g_localTeam.empty() && teamColors().isAuthoritative(myName))
     return;
-  jclass playerClass = lc->GetClass("net.minecraft.entity.player.EntityPlayer");
-  jclass stackClass = lc->GetClass("net.minecraft.item.ItemStack");
-  jclass armorClass = lc->GetClass("net.minecraft.item.ItemArmor");
-  if (!playerClass || !stackClass || !armorClass)
+  const std::string team = teamFromLeatherArmor(env, localPlayer);
+  if (team.empty())
     return;
-  jmethodID getArmor = lc->GetMethodID(
-      playerClass, "getCurrentArmor", "(I)Lnet/minecraft/item/ItemStack;",
-      "func_71124_b", "q", "(I)Lzx;");
-  jmethodID getItem = lc->GetMethodID(stackClass, "getItem",
-                                      "()Lnet/minecraft/item/Item;",
-                                      "func_77973_b", "b", "()Lzw;");
-  jmethodID getColor = lc->GetMethodID(
-      armorClass, "getColor", "(Lnet/minecraft/item/ItemStack;)I",
-      "func_82814_b", "b", "(Lzx;)I");
-  if (!getArmor || !getItem || !getColor)
-    return;
-  for (const int slot : {3, 2}) {
-    jobject stack = env->CallObjectMethod(localPlayer, getArmor, slot);
-    if (env->ExceptionCheck()) {
-      env->ExceptionClear();
-      continue;
-    }
-    if (!stack)
-      continue;
-    jobject item = env->CallObjectMethod(stack, getItem);
-    clearException(env);
-    if (item && env->IsInstanceOf(item, armorClass)) {
-      const int color = env->CallIntMethod(item, getColor, stack);
-      clearException(env);
-      const std::string team = closestTeamColor(color);
-      if (!team.empty() && isRealBedwarsTeam(team)) {
-        setTeamColorSticky(myName, team, true);
-        g_localTeam = team;
-        g_helmetTeamSet.insert(myName);
-        Logger::info("Local team detected from armor: %s", team.c_str());
-        if (item)
-          env->DeleteLocalRef(item);
-        env->DeleteLocalRef(stack);
-        return;
-      }
-    }
-    if (item)
-      env->DeleteLocalRef(item);
-    env->DeleteLocalRef(stack);
-  }
+  setTeamColorSticky(myName, team, true);
+  g_localTeam = team;
+  Logger::info("Local team detected from armor: %s", team.c_str());
 }
 
 std::vector<PlayerObservation> scanPlayers(JNIEnv *env, jobject world,
@@ -441,7 +404,7 @@ std::vector<PlayerObservation> scanPlayers(JNIEnv *env, jobject world,
     if (getName) {
       jstring name = static_cast<jstring>(env->CallObjectMethod(player, getName));
       clearException(env);
-      observation.identity = fromJavaString(env, name);
+      observation.identity = TabNames::fullName(fromJavaString(env, name));
       if (name)
         env->DeleteLocalRef(name);
     }
@@ -500,10 +463,8 @@ std::vector<PlayerObservation> scanPlayers(JNIEnv *env, jobject world,
         isUsing && env->CallBooleanMethod(player, isUsing) == JNI_TRUE;
     clearException(env);
     if (!observation.identity.empty()) {
-      std::lock_guard<std::recursive_mutex> lock(g_statsMutex);
-      const auto team = g_playerTeamColor.find(observation.identity);
-      if (team != g_playerTeamColor.end()) {
-        observation.team = normalizeTeam(team->second);
+      if (teamColors().contains(observation.identity)) {
+        observation.team = normalizeTeam(teamColors().get(observation.identity));
         observation.teamAuthoritative = observation.team != TeamId::Unknown;
       }
       const TeamId localTeam = normalizeTeam(g_localTeam);

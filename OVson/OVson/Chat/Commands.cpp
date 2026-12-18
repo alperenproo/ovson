@@ -1,19 +1,20 @@
 #include "Commands.h"
+#include "../Utils/ThreadTracker.h"
+#include "../Utils/Json.h"
 #include "../Config/Config.h"
 #include "../Config/StatColors.h"
 #include "../Java.h"
-#include "../Logic/BedDefense/BedDefenseManager.h"
 #include "../Logic/StatsTracker.h"
 #include "../Logic/StatsTracker.internal.h"
 #include "../ClickGUI/ClickGUI.h"
-#include "../Services/AbyssService.h"
-#include "../Services/PrismService.h"
+#include "../Services/KeylessStats.h"
 #include "../Services/AuroraService.h"
 #include "../Services/Hypixel.h"
 #include "../Services/SeraphService.h"
 #include "../Services/KhadowService.h"
 #include "../Services/UrchinService.h"
 #include "../Utils/BedwarsPrestiges.h"
+#include "../Utils/LobbyDebug.h"
 #include "../Utils/Logger.h"
 #include "../Utils/ReplaySpammer.h"
 #include "../Utils/SafeGuard.h"
@@ -30,19 +31,7 @@
 #include "../Net/Http.h"
 
 static std::string escapeJson(const std::string &str) {
-  std::string result;
-  for (char c : str) {
-    if (c == '"') result += "\\\"";
-    else if (c == '\\') result += "\\\\";
-    else if (c == '/') result += "\\/";
-    else if (c == '\b') result += "\\b";
-    else if (c == '\f') result += "\\f";
-    else if (c == '\n') result += "\\n";
-    else if (c == '\r') result += "\\r";
-    else if (c == '\t') result += "\\t";
-    else result += c;
-  }
-  return result;
+  return Json::escape(str);
 }
 
 CommandRegistry &CommandRegistry::instance() {
@@ -151,6 +140,66 @@ void cmd_mode(const std::string &args) {
                         "mode bedwars|skywars|duels");
 }
 
+void cmd_currentstate(const std::string &args) {
+  (void)args;
+  std::string state = "lobby";
+  if (OVson::isInReplay()) {
+    state = "replay";
+  } else if (OVson::isInHypixelGame()) {
+    state = "game";
+  } else if (OVson::isInPreGameLobby()) {
+    state = "pre game lobby";
+  } else {
+    state = "lobby";
+  }
+
+  bool tabStats = Config::isTabEnabled();
+  bool betterTab = Config::isBetterTabModeEnabled();
+
+  OVson::LobbyDebug::dumpManualSnapshot(
+      "cmd_currentstate", OVson::g_inHypixelGame, OVson::g_inPreGameLobby,
+      OVson::g_inReplay, OVson::g_lobbyGraceTicks,
+      OVson::g_explicitLobbySignal, OVson::g_initialized, OVson::g_localName,
+      OVson::g_realUsername, OVson::g_localTeam);
+
+  ChatSDK::showPrefixed("State: §e" + state +
+                        " §f| Tab Stats: " + (tabStats ? "§aON" : "§cOFF") +
+                        " §f| BetterTab: " + (betterTab ? "§aON" : "§cOFF"));
+}
+
+void cmd_lobbydebug(const std::string &args) {
+  std::string a = args;
+  while (!a.empty() && a.front() == ' ')
+    a.erase(a.begin());
+  while (!a.empty() && a.back() == ' ')
+    a.pop_back();
+  for (auto &c : a)
+    c = (char)tolower((unsigned char)c);
+
+  OVson::LobbyDebug::dumpManualSnapshot(
+      "cmd_lobbydebug", OVson::g_inHypixelGame, OVson::g_inPreGameLobby,
+      OVson::g_inReplay, OVson::g_lobbyGraceTicks,
+      OVson::g_explicitLobbySignal, OVson::g_initialized, OVson::g_localName,
+      OVson::g_realUsername, OVson::g_localTeam);
+
+  std::string logPath = OVson::LobbyDebug::getLogPath();
+  ChatSDK::showPrefixed("§aLobby detection debug snapshot dumped!");
+  ChatSDK::showPrefixed("§7Log file: §f" + logPath);
+
+  if (a == "open" || a == "folder" || a == "ac") {
+    bool ok = OVson::LobbyDebug::openLogInExplorer();
+    if (ok) {
+      ChatSDK::showPrefixed("§aOpened log location in Windows Explorer.");
+    } else {
+      ChatSDK::showPrefixed("§cCould not open Explorer automatically.");
+    }
+  } else {
+    ChatSDK::showPrefixed(
+        "§7Tip: Type §e" + Config::getCommandPrefix() +
+        "lobbydebug open §7to open the file in Explorer.");
+  }
+}
+
 
 void cmd_ovmode(const std::string &args) {
   std::string a = args;
@@ -182,9 +231,9 @@ void cmd_noapikey(const std::string &args) {
   bool current = Config::isKeylessModeEnabled();
   Config::setKeylessModeEnabled(!current);
   if (Config::isKeylessModeEnabled()) {
-    ChatSDK::showPrefixed("§aKeyless Mode (Abyss) ENABLED.");
+    ChatSDK::showPrefixed("§aKeyless Mode ENABLED.");
   } else {
-    ChatSDK::showPrefixed("§cKeyless Mode (Abyss) DISABLED. Using API Key.");
+    ChatSDK::showPrefixed("§cKeyless Mode DISABLED. Using API Key.");
   }
 }
 
@@ -326,7 +375,7 @@ void cmd_stats(const std::string &args) {
     ChatSDK::showPrefixed("§7Fetching stats for §f" + playerName + "§7...");
   }
 
-  std::thread([playerName, apiKey, keyless]() {
+  ThreadTracker::spawn("Commands.cpp:379", [playerName, apiKey, keyless]() {
     SafeGuard::installSehTranslator();
     SafeGuard::run("Commands::statsLookup", [&]() {
       auto uuidOpt = Hypixel::getUuidByName(playerName);
@@ -343,16 +392,10 @@ void cmd_stats(const std::string &args) {
       if (!keyless && hasValidKey) {
         statsOpt = Hypixel::getPlayerStats(apiKey, uuidOpt.value());
         if (!statsOpt) {
-          statsOpt = AbyssService::getPlayerStats(uuidOpt.value());
-        }
-        if (!statsOpt) {
-          statsOpt = PrismService::getPlayerStats(uuidOpt.value());
+          statsOpt = KeylessStats::get(uuidOpt.value());
         }
       } else {
-        statsOpt = AbyssService::getPlayerStats(uuidOpt.value());
-        if (!statsOpt) {
-          statsOpt = PrismService::getPlayerStats(uuidOpt.value());
-        }
+        statsOpt = KeylessStats::get(uuidOpt.value());
         if (!statsOpt && hasValidKey) {
           statsOpt = Hypixel::getPlayerStats(apiKey, uuidOpt.value());
         }
@@ -680,7 +723,193 @@ void cmd_stats(const std::string &args) {
         });
       }
     }); // SafeGuard::run
-  }).detach();
+  });
+}
+
+void cmd_general(const std::string &args) {
+  std::string playerName = args;
+  while (!playerName.empty() && playerName.front() == ' ')
+    playerName.erase(playerName.begin());
+  while (!playerName.empty() && playerName.back() == ' ')
+    playerName.pop_back();
+
+  bool silent = false;
+  if (playerName.find("-s ") == 0) {
+    silent = true;
+    playerName = playerName.substr(3);
+    while (!playerName.empty() && playerName.front() == ' ')
+      playerName.erase(playerName.begin());
+  }
+
+  if (playerName.empty()) {
+    ChatSDK::showPrefixed("§cusage: §f" + Config::getCommandPrefix() +
+                          "general <player>");
+    return;
+  }
+
+  std::string apiKey = Config::getApiKey();
+  bool keyless = Config::isKeylessModeEnabled();
+  bool hasValidKey = (!apiKey.empty() && apiKey != "None");
+  if (!hasValidKey && !keyless) {
+    ChatSDK::showPrefixed("§cNo API key set and Keyless mode disabled. Use §f" +
+                          Config::getCommandPrefix() + "api new <key> §cor §f" +
+                          Config::getCommandPrefix() + "noapikey");
+    return;
+  }
+
+  if (!silent) {
+    ChatSDK::showPrefixed("§7Fetching general stats for §f" + playerName +
+                          "§7...");
+  }
+
+  ThreadTracker::spawn("Commands.cpp:772", [playerName, apiKey, keyless, hasValidKey]() {
+    SafeGuard::installSehTranslator();
+    SafeGuard::run("Commands::generalLookup", [&]() {
+      auto uuidOpt = Hypixel::getUuidByName(playerName);
+      if (!uuidOpt.has_value()) {
+        RenderHook::enqueueTask([playerName]() {
+          ChatSDK::showPrefixed("§cPlayer not found: §f" + playerName);
+        });
+        return;
+      }
+
+      std::optional<Hypixel::PlayerStats> statsOpt;
+      if (!keyless && hasValidKey) {
+        statsOpt = Hypixel::getPlayerStats(apiKey, uuidOpt.value());
+        if (!statsOpt) {
+          statsOpt = AbyssService::getPlayerStats(uuidOpt.value());
+        }
+      } else {
+        statsOpt = AbyssService::getPlayerStats(uuidOpt.value());
+        if (!statsOpt && hasValidKey) {
+          statsOpt = Hypixel::getPlayerStats(apiKey, uuidOpt.value());
+        }
+      }
+
+      if (!statsOpt.has_value()) {
+        RenderHook::enqueueTask([playerName]() {
+          ChatSDK::showPrefixed("§cFailed to fetch general stats for §f" +
+                                playerName);
+        });
+        return;
+      }
+
+      const Hypixel::PlayerStats &stats = statsOpt.value();
+      std::string realName =
+          stats.displayName.empty() ? playerName : stats.displayName;
+
+      auto fmtCommas64 = [](long long n) -> std::string {
+        bool neg = (n < 0);
+        std::string s = std::to_string(neg ? -n : n);
+        int pos = (int)s.length() - 3;
+        while (pos > 0) {
+          s.insert((size_t)pos, ",");
+          pos -= 3;
+        }
+        return neg ? ("-" + s) : s;
+      };
+
+      auto getRankColor = [](const std::string &col) -> std::string {
+        if (col == "RED")
+          return "§c";
+        if (col == "GOLD")
+          return "§6";
+        if (col == "GREEN")
+          return "§a";
+        if (col == "YELLOW")
+          return "§e";
+        if (col == "LIGHT_PURPLE")
+          return "§d";
+        if (col == "WHITE")
+          return "§f";
+        if (col == "BLUE")
+          return "§9";
+        if (col == "DARK_GREEN")
+          return "§2";
+        if (col == "DARK_RED")
+          return "§4";
+        if (col == "DARK_AQUA")
+          return "§3";
+        if (col == "DARK_PURPLE")
+          return "§5";
+        if (col == "DARK_GRAY")
+          return "§8";
+        if (col == "BLACK")
+          return "§0";
+        if (col == "DARK_BLUE")
+          return "§1";
+        return "§c";
+      };
+
+      std::string activeRank = stats.newPackageRank;
+      if (activeRank.empty()) {
+        activeRank = stats.packageRank;
+      }
+
+      std::string rankDisplay = "§7";
+      if (!stats.prefix.empty()) {
+        rankDisplay = stats.prefix + " ";
+      } else if (!stats.rank.empty() && stats.rank != "NORMAL") {
+        if (stats.rank == "ADMIN")
+          rankDisplay = "§c[ADMIN] ";
+        else if (stats.rank == "YOUTUBER")
+          rankDisplay = "§c[§fYOUTUBE§c] ";
+        else if (stats.rank == "MOD")
+          rankDisplay = "§2[MOD] ";
+        else if (stats.rank == "HELPER")
+          rankDisplay = "§9[HELPER] ";
+        else
+          rankDisplay = "§7[" + stats.rank + "] ";
+      } else if (stats.monthlyPackageRank == "SUPERSTAR") {
+        std::string pc = getRankColor(stats.rankPlusColor);
+        rankDisplay = "§6[MVP" + pc + "++§6] ";
+      } else if (activeRank == "MVP_PLUS") {
+        std::string pc = getRankColor(stats.rankPlusColor);
+        rankDisplay = "§b[MVP" + pc + "+§b] ";
+      } else if (activeRank == "MVP") {
+        rankDisplay = "§b[MVP] ";
+      } else if (activeRank == "VIP_PLUS") {
+        rankDisplay = "§a[VIP§6+§a] ";
+      } else if (activeRank == "VIP") {
+        rankDisplay = "§a[VIP] ";
+      }
+
+      double exactLvl = (stats.networkLevelExact > 0.0)
+                            ? stats.networkLevelExact
+                            : (double)(stats.networkLevel > 0 ? stats.networkLevel : 1);
+      auto colorLevel = [](double lvl) -> std::string {
+        if (lvl < 25.0)
+          return "§7";
+        if (lvl < 50.0)
+          return "§f";
+        if (lvl < 100.0)
+          return "§a";
+        if (lvl < 150.0)
+          return "§b";
+        if (lvl < 200.0)
+          return "§e";
+        if (lvl < 250.0)
+          return "§6";
+        if (lvl < 300.0)
+          return "§c";
+        return "§d";
+      };
+
+      std::ostringstream lvlSs;
+      lvlSs << std::fixed << std::setprecision(2) << exactLvl;
+
+      std::string msg = ChatSDK::formatPrefix();
+      msg += rankDisplay + realName + " ";
+      msg += "§7[§fNetwork Level§7] " + colorLevel(exactLvl) + lvlSs.str() + " ";
+      msg += "§7[§fAchievement Points§7] §e" +
+             fmtCommas64(stats.achievementPoints) + " ";
+      msg += "§7[§fKarma§7] §d" + fmtCommas64(stats.karma);
+
+      RenderHook::enqueueTask([msg]() {
+        ChatSDK::showClientMessage(msg);
+      });
+    });
+  });
 }
 
 void cmd_clickgui(const std::string &args) {
@@ -879,7 +1108,7 @@ void cmd_numdenicker(const std::string &args) {
 
   ChatSDK::showPrefixed("§7Querying Aurora database...");
 
-  std::thread([fk, beds, apiKey]() {
+  ThreadTracker::spawn("Commands.cpp:1118", [fk, beds, apiKey]() {
     SafeGuard::installSehTranslator();
     SafeGuard::run("Commands::numdenicker", [&]() {
       std::vector<std::string> fkCandidates;
@@ -955,57 +1184,10 @@ void cmd_numdenicker(const std::string &args) {
         ChatSDK::showPrefixed("§6Results found: " + list);
       }
     });
-  }).detach();
+  });
 }
 
 } // namespace
-
-void cmd_bedplates(const std::string &args) {
-  std::string trimmed = args;
-  while (!trimmed.empty() && trimmed.front() == ' ')
-    trimmed.erase(trimmed.begin());
-  while (!trimmed.empty() && trimmed.back() == ' ')
-    trimmed.pop_back();
-
-  BedDefense::BedDefenseManager *manager =
-      BedDefense::BedDefenseManager::getInstance();
-
-  if (Config::isForgeEnvironment()) {
-    ChatSDK::showPrefixed(
-        "§cBedDefense is permanently disabled on Forge for safety.");
-    return;
-  }
-
-  if (trimmed == "on") {
-    Config::setBedDefenseEnabled(true);
-    manager->enable();
-    ChatSDK::showPrefixed("§aBed Defense nameplates enabled");
-  } else if (trimmed == "off") {
-    Config::setBedDefenseEnabled(false);
-    manager->disable();
-    ChatSDK::showPrefixed("§cBed Defense nameplates disabled");
-  } else {
-    bool current = Config::isBedDefenseEnabled();
-    ChatSDK::showPrefixed(std::string("§7Bed Defense: ") +
-                          (current ? "§aON" : "§cOFF"));
-    ChatSDK::showPrefixed("§7Usage: §f" + Config::getCommandPrefix() +
-                          "bedplates on§7 or §f" + Config::getCommandPrefix() +
-                          "bedplates off");
-  }
-}
-
-void cmd_bedscan(const std::string &args) {
-  (void)args;
-  if (Config::isForgeEnvironment()) {
-    ChatSDK::showPrefixed("§cBed scan is disabled on Forge.");
-    return;
-  }
-  ChatSDK::showPrefixed("§7Manually triggering bed scan...");
-  BedDefense::BedDefenseManager *manager =
-      BedDefense::BedDefenseManager::getInstance();
-  manager->onWorldChange();
-  manager->forceScan();
-}
 
 void cmd_lookat(const std::string &args) {
   (void)args;
@@ -1261,7 +1443,7 @@ void cmd_urchin(const std::string &args) {
 
   ChatSDK::showPrefixed("§7Checking Urchin blacklist for §f" + playerName + "§7...");
 
-  std::thread([playerName]() {
+  ThreadTracker::spawn("Commands.cpp:1500", [playerName]() {
     SafeGuard::installSehTranslator();
     SafeGuard::run("Commands::urchinLookup", [&]() {
       auto uT = Urchin::getPlayerTags(playerName, true);
@@ -1275,7 +1457,7 @@ void cmd_urchin(const std::string &args) {
         RenderHook::enqueueTask([playerName]() { ChatSDK::showPrefixed("§a[Urchin] §f" + playerName + " is clean."); });
       }
     });
-  }).detach();
+  });
 }
 
 void cmd_mfkdr(const std::string &args) {
@@ -1301,7 +1483,7 @@ void cmd_mfkdr(const std::string &args) {
 
   ChatSDK::showPrefixed("§7[Urchin] Fetching monthly Bedwars FKDR for §f" + playerName + "§7...");
 
-  std::thread([playerName]() {
+  ThreadTracker::spawn("Commands.cpp:1540", [playerName]() {
     SafeGuard::installSehTranslator();
     SafeGuard::run("Commands::mfkdrLookup", [&]() {
       auto mOpt = Urchin::getMonthlyStats(playerName, true);
@@ -1349,7 +1531,7 @@ void cmd_mfkdr(const std::string &args) {
         ChatSDK::showPrefixed(res);
       });
     });
-  }).detach();
+  });
 }
 
 void cmd_seraph(const std::string &args) {
@@ -1364,7 +1546,7 @@ void cmd_seraph(const std::string &args) {
 
   ChatSDK::showPrefixed("§7Checking Seraph blacklist for §f" + playerName + "§7...");
 
-  std::thread([playerName]() {
+  ThreadTracker::spawn("Commands.cpp:1603", [playerName]() {
     SafeGuard::installSehTranslator();
     SafeGuard::run("Commands::seraphLookup", [&]() {
       auto uOpt = Hypixel::getUuidByName(playerName);
@@ -1383,7 +1565,7 @@ void cmd_seraph(const std::string &args) {
         RenderHook::enqueueTask([playerName]() { ChatSDK::showPrefixed("§a[Seraph] §f" + playerName + " is clean."); });
       }
     });
-  }).detach();
+  });
 }
 
 void cmd_clearcache(const std::string &args) {
@@ -1490,12 +1672,8 @@ void cmd_irc(const std::string &args) {
       return;
     }
     if (a.rfind("secret ", 0) == 0) {
-      std::string newSecret = a.substr(7);
-      while (!newSecret.empty() && newSecret.front() == ' ') newSecret.erase(newSecret.begin());
-      Config::setIrcSecretKey(newSecret);
-      IrcService::shutdown();
-      IrcService::initialize();
-      ChatSDK::showClientMessage("§b[IRC] §aHMAC secret updated.");
+      // IRC sign-in is verified through Mojang now; there is no shared secret.
+      ChatSDK::showClientMessage("§b[IRC] §7No secret is needed any more: the server checks your Minecraft account with Mojang.");
       return;
     }
     if (a == "sync" || a == "syncranks") {
@@ -1575,6 +1753,9 @@ void RegisterDefaultCommands() {
   CommandRegistry::instance().registerCommand("help", cmd_help);
   CommandRegistry::instance().registerCommand("api", cmd_api);
   CommandRegistry::instance().registerCommand("mode", cmd_mode);
+  CommandRegistry::instance().registerCommand("curentstate", cmd_currentstate);
+  CommandRegistry::instance().registerCommand("currentstate", cmd_currentstate);
+  CommandRegistry::instance().registerCommand("lobbydebug", cmd_lobbydebug);
   CommandRegistry::instance().registerCommand("ovmode", cmd_ovmode);
 
   CommandRegistry::instance().registerCommand("tab", cmd_tab);
@@ -1582,9 +1763,8 @@ void RegisterDefaultCommands() {
   CommandRegistry::instance().registerCommand("localname", cmd_localname);
   CommandRegistry::instance().registerCommand("nickcheck", cmd_nickcheck);
   CommandRegistry::instance().registerCommand("stats", cmd_stats);
+  CommandRegistry::instance().registerCommand("general", cmd_general);
   CommandRegistry::instance().registerCommand("clickgui", cmd_clickgui);
-  CommandRegistry::instance().registerCommand("bedplates", cmd_bedplates);
-  CommandRegistry::instance().registerCommand("bedscan", cmd_bedscan);
   CommandRegistry::instance().registerCommand("lookat", cmd_lookat);
   CommandRegistry::instance().registerCommand("clearcache", cmd_clearcache);
   CommandRegistry::instance().registerCommand("tech", cmd_tech);

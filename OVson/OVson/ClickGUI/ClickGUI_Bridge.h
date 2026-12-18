@@ -16,6 +16,8 @@ namespace ClickGUIBridge {
         float minVal;
         float maxVal;
 
+        int depth = 0;
+
         bool typingState = false;
         std::string inputBuf = "";
     };
@@ -51,7 +53,16 @@ namespace ClickGUIBridge {
     float getSliderValue(jobject settingObj);
     std::string getChoiceValue(jobject settingObj);
     std::string getInputValue(jobject settingObj);
+    int getKeybindValue(jobject settingObj);
+    unsigned int getColorValue(jobject settingObj);
+    void setColorValue(jobject settingObj, unsigned int argb);
+    void setKeybindValue(jobject settingObj, int lwjglKey);
+    int vkToLwjgl(int vk);
+    std::string lwjglKeyName(int lwjglKey);
     void clickButton(jobject settingObj);
+
+    bool isTyping();
+    void commitInput();
 
     void requestLayoutRefresh();
 }

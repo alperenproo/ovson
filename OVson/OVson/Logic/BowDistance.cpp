@@ -43,7 +43,7 @@ static void initBowFields(JNIEnv* env) {
     if (epCls) {
         s_m_isUsingItem = lc->GetMethodID(epCls, "isUsingItem", "()Z", "func_71039_bw", "bS");
         if (!s_m_isUsingItem) {
-            s_m_isUsingItem = lc->GetMethodID(epCls, "isUsingItem", "()Z", "func_71039_bw", "bX");
+            s_m_isUsingItem = lc->GetMethodID(epCls, "isUsingItem", "()Z", "func_71039_bw", "bS");
         }
         if (!s_m_getHeldItem) {
             s_m_getHeldItem = lc->GetMethodID(epCls, "getHeldItem", "()Lnet/minecraft/item/ItemStack;", "func_70694_bm", "bA", "()Lzx;");
@@ -148,7 +148,7 @@ void tick(JNIEnv* env) {
         if (playerObjCls) {
             s_m_isUsingItem = lc->GetMethodID(playerObjCls, "isUsingItem", "()Z", "func_71039_bw", "bS");
             if (!s_m_isUsingItem) {
-                s_m_isUsingItem = lc->GetMethodID(playerObjCls, "isUsingItem", "()Z", "func_71039_bw", "bX");
+                s_m_isUsingItem = lc->GetMethodID(playerObjCls, "isUsingItem", "()Z", "func_71039_bw", "bS");
             }
             env->DeleteLocalRef(playerObjCls);
             if (s_m_isUsingItem) {

@@ -1,5 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include "StatsTracker.internal.h"
+#include "../Utils/ThreadTracker.h"
+#include "TeamColors.h"
 
 #include "../Chat/ChatSDK.h"
 #include "../Config/Config.h"
@@ -107,8 +109,7 @@ void sendTeamStatsReport(bool force, std::string channelOverride) {
     std::string tabTeam = resolveTeamFromTabList(myName);
     if (isRealBedwarsTeam(tabTeam)) {
       g_localTeam = tabTeam;
-      setTeamColorSticky(myName, tabTeam, true);
-      g_helmetTeamSet.insert(myName);
+      setTeamColorSticky(myName, tabTeam);
     } else if (g_localTeam.empty()) {
       std::string resolved = resolveTeamForName(myName);
       if (isRealBedwarsTeam(resolved)) {
@@ -192,8 +193,7 @@ void sendTeamStatsReport(bool force, std::string channelOverride) {
           if (isRealBedwarsTeam(tabResolved)) {
             team = tabResolved;
             g_localTeam = tabResolved;
-            setTeamColorSticky(rawName, tabResolved, true);
-            g_helmetTeamSet.insert(rawName);
+            setTeamColorSticky(rawName, tabResolved);
           }
         }
       } else {
@@ -208,19 +208,7 @@ void sendTeamStatsReport(bool force, std::string channelOverride) {
       }
 
       if (team.empty() || team == "Unknown") {
-        auto itT = g_playerTeamColor.find(rawName);
-        if (itT != g_playerTeamColor.end() && !itT->second.empty()) {
-          team = itT->second;
-        } else {
-          for (const auto &tp : g_playerTeamColor) {
-            std::string tKeyLower = tp.first;
-            for (char &c : tKeyLower) c = (char)tolower((unsigned char)c);
-            if (tKeyLower == lowerName && !tp.second.empty()) {
-              team = tp.second;
-              break;
-            }
-          }
-        }
+        team = teamColors().getIgnoreCase(rawName);
       }
 
       if (!isRealBedwarsTeam(team))
@@ -312,7 +300,7 @@ void sendTeamStatsReport(bool force, std::string channelOverride) {
     Logger::info("Automated All-Team Stats Report triggered to %s (%d teams)", channel.c_str(), (int)teamList.size());
   }
 
-  std::thread([teamList, channel]() {
+  ThreadTracker::spawn("StatsCache.cpp:302", [teamList, channel]() {
     for (const auto &t : teamList) {
       std::ostringstream oss;
       if (!channel.empty()) {
@@ -335,7 +323,7 @@ void sendTeamStatsReport(bool force, std::string channelOverride) {
       RenderHook::enqueueTask([msg]() { ChatSDK::sendClientChat(msg); });
       Sleep(600);
     }
-  }).detach();
+  });
 }
 
 void pruneStatsCache() {
@@ -367,7 +355,6 @@ void resetGameCache() {
   {
     std::lock_guard<std::recursive_mutex> lock(g_statsMutex);
     g_playerStatsMap.clear();
-    g_playerTeamColor.clear();
   }
   OVson::Utils::clearHitboxColorCache();
   {
@@ -377,17 +364,17 @@ void resetGameCache() {
   {
     std::lock_guard<std::mutex> qlock(g_queueMutex);
     g_processedPlayers.clear();
-    g_queuedPlayers.clear();
   }
   {
     std::lock_guard<std::mutex> pLock(g_pendingStatsMutex);
     g_pendingStatsMap.clear();
+    g_waitingStats.clear();
+    g_printedPartial.clear();
   }
   g_onlinePlayers.clear();
   g_teamReportSent = false;
   g_localTeam.clear();
-  g_helmetTeamSet.clear();
-  g_playerTeamColor.clear();
+  teamColors().clear();
   g_playerFetchRetries.clear();
   g_player500Retries.clear();
   {
@@ -459,7 +446,6 @@ void cleanupStaleStats() {
       g_processedPlayers.erase(name);
       g_persistentStatsCache.erase(name);
       g_playerFetchRetries[name] = 0;
-      g_queuedPlayers.erase(name);
     }
   }
 
@@ -468,7 +454,6 @@ void cleanupStaleStats() {
     for (const auto &name : toPrune) {
       g_processedPlayers.erase(name);
       g_playerFetchRetries.erase(name);
-      g_queuedPlayers.erase(name);
     }
   }
 

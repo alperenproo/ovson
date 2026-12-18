@@ -16,18 +16,20 @@
 #include "LiquidGlass.h"
 #include "../Render/NotificationManager.h"
 #include "../Render/StatsOverlay.h"
-#include "../Logic/BedDefense/BedDefenseManager.h"
 #include "../Logic/Bedwars/BedwarsConfig.h"
 #include "../Logic/Bedwars/BedwarsCore.h"
 #include "../Logic/Bedwars/BedwarsRuntime.h"
+#include "../Logic/StatsTracker.h"
 #include "../Render/BedwarsOverlay.h"
 #include "../Logic/BlockHitSound.h"
 #include "../Config/Config.h"
 #include "../Utils/GlGuard.h"
 #include "../Utils/SensitivityFix.h"
 #include "../Utils/Timer.h"
+#include "../Utils/stb_image.h"
 #include <Windows.h>
 #include <algorithm>
+#include <vector>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -102,6 +104,44 @@ static std::string getServerIp() {
   env->DeleteLocalRef(sdCls);
   env->DeleteLocalRef(sd);
   return cached;
+}
+
+static GLuint s_sidebarLogoTex = 0;
+static int s_sidebarLogoW = 0, s_sidebarLogoH = 0;
+static GLuint sidebarLogoTexture() {
+  static bool s_tried = false;
+  if (s_tried) return s_sidebarLogoTex;
+  s_tried = true;
+  HMODULE mod = nullptr;
+  GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                         GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                     reinterpret_cast<LPCSTR>(&sidebarLogoTexture), &mod);
+  if (!mod) return 0;
+  HRSRC res = FindResourceA(mod, MAKEINTRESOURCEA(269), MAKEINTRESOURCEA(10));
+  if (!res) return 0;
+  HGLOBAL data = LoadResource(mod, res);
+  const DWORD size = SizeofResource(mod, res);
+  const void *bytes = data ? LockResource(data) : nullptr;
+  if (!bytes || size == 0) return 0;
+  int w = 0, h = 0, ch = 0;
+  unsigned char *px = stbi_load_from_memory(static_cast<const stbi_uc *>(bytes),
+                                            (int)size, &w, &h, &ch, 4);
+  if (!px || w <= 0 || h <= 0) {
+    if (px) stbi_image_free(px);
+    return 0;
+  }
+  GLint prev = 0;
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev);
+  glGenTextures(1, &s_sidebarLogoTex);
+  glBindTexture(GL_TEXTURE_2D, s_sidebarLogoTex);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+  RenderUtils::uploadMipmappedRGBA(px, w, h);  // smooth edges at ~30px
+  glBindTexture(GL_TEXTURE_2D, (GLuint)prev);
+  stbi_image_free(px);
+  s_sidebarLogoW = w;
+  s_sidebarLogoH = h;
+  return s_sidebarLogoTex;
 }
 
 static void drawTabIcon(int idx, float x, float y, float s, DWORD col,
@@ -523,6 +563,12 @@ static void ensureLbWindows() {
                          subToggle("BLR", &Config::isOvShowBlr, &Config::setOvShowBlr),
                          subToggle("Ping", &Config::isOvShowPing, &Config::setOvShowPing),
                          subToggle("Tags", &Config::isOvShowTags, &Config::setOvShowTags),
+                         subLabel("APPEARANCE"),
+                         subSlider("Opacity", &Config::getOvOpacity,
+                                   &Config::setOvOpacity, 0.2f, 1.0f, "", true),
+                         subSlider("Scale", &Config::getOvScale,
+                                   &Config::setOvScale, 0.7f, 1.5f, "x"),
+                         subToggle("Compact rows", &Config::isOvCompact, &Config::setOvCompact),
                          subLabel("TABLE"),
                          subChoice("Sort By",
                             {"Team", "Star", "FK", "FKDR", "Wins", "WLR", "WS"},
@@ -537,9 +583,7 @@ static void ensureLbWindows() {
                             [](const char *v) { Config::setTabSortDescending(strcmp(v, "Descending") == 0); })}});
       w.mods.push_back({"NameTags", &Config::isNameTagsEnabled,
                         &Config::setNameTagsEnabled,
-                        {subSlider("Height", &Config::getNameTagHeight,
-                                   &Config::setNameTagHeight, 0.5f, 4.0f, "m"),
-                         subLabel("COLUMNS"),
+                        {subLabel("COLUMNS"),
                          subToggle("Star", []{ return getNameTagStat("star"); }, [](bool b){ setNameTagStat("star", b); }),
                          subToggle("FKDR", []{ return getNameTagStat("fkdr"); }, [](bool b){ setNameTagStat("fkdr", b); }),
                          subToggle("Final Kills", []{ return getNameTagStat("fk"); }, [](bool b){ setNameTagStat("fk", b); }),
@@ -587,18 +631,26 @@ static void ensureLbWindows() {
     }
     {
       LbWindow w{"UTILS", 264, 44, true, {}};
-      w.mods.push_back({"Bed Defense", &Config::isBedDefenseEnabled,
-                        [](bool b) {
-                          Config::setBedDefenseEnabled(b);
-                          auto *bd = BedDefense::BedDefenseManager::getInstance();
-                          if (b) bd->enable(); else bd->disable();
-                        }, {}});
       w.mods.push_back({"Mute Own Steps", &Config::isMuteOwnStepsEnabled,
                         &Config::setMuteOwnStepsEnabled, {}});
       w.mods.push_back({"Bow Hit Distance", &Config::isBowDistanceEnabled,
                         &Config::setBowDistanceEnabled, {}});
       w.mods.push_back({"Prevent Bow Drop", &Config::isPreventBowDropEnabled,
                         &Config::setPreventBowDropEnabled, {}});
+      w.mods.push_back({"FPS Boost", &Config::isFpsBoostEnabled,
+                        &Config::setFpsBoostEnabled,
+                        {subToggle("Cull far entities", &Config::isFpsBoostEntityCull,
+                                   &Config::setFpsBoostEntityCull),
+                         subSlider("Entity distance", &Config::getFpsBoostEntityDistance,
+                                   &Config::setFpsBoostEntityDistance, 16.0f, 128.0f, "m"),
+                         subToggle("Cull far blocks", &Config::isFpsBoostTileCull,
+                                   &Config::setFpsBoostTileCull),
+                         subSlider("Block distance", &Config::getFpsBoostTileDistance,
+                                   &Config::setFpsBoostTileDistance, 8.0f, 64.0f, "m"),
+                         subToggle("Hide behind walls", &Config::isFpsBoostOcclusion,
+                                   &Config::setFpsBoostOcclusion),
+                         subToggle("Also players", &Config::isFpsBoostOcclusionPlayers,
+                                   &Config::setFpsBoostOcclusionPlayers)}});
       w.mods.push_back({"Mojang Capes", &Config::isMojangCapeEnabled,
                         &Config::setMojangCapeEnabled,
                         {subToggle("Only Nicked", &Config::isMojangCapeOnlyNicked,
@@ -659,6 +711,8 @@ static void ensureLbWindows() {
       using OVson::Bedwars::VisibilityMode;
       using OVson::Bedwars::AlertOutput;
       LbWindow w{"Bedwars", 30, 360, true, {}};
+      w.mods.push_back({"Steady Shop Clicks", &Config::isSteadyShopClicksEnabled,
+                        &Config::setSteadyShopClicksEnabled, {}});
       w.mods.push_back({"Bedwars Tools", &BwConfig::isMasterEnabled,
                         &BwConfig::setMasterEnabled,
                         {subToggle("Alert Sounds", &BwConfig::areSoundsEnabled,
@@ -994,9 +1048,6 @@ static void ensureLbWindows() {
                          subToggle("Game Detect",
                             [] { return Config::isDebugEnabled(DC::GameDetection); },
                             [](bool b) { Config::setDebugEnabled(DC::GameDetection, b); }),
-                         subToggle("Bed Detect",
-                            [] { return Config::isDebugEnabled(DC::BedDetection); },
-                            [](bool b) { Config::setDebugEnabled(DC::BedDetection, b); }),
                          subToggle("Urchin",
                             [] { return Config::isDebugEnabled(DC::Urchin); },
                             [](bool b) { Config::setDebugEnabled(DC::Urchin, b); }),
@@ -1005,10 +1056,7 @@ static void ensureLbWindows() {
                             [](bool b) { Config::setDebugEnabled(DC::Seraph, b); }),
                          subToggle("GUI",
                             [] { return Config::isDebugEnabled(DC::GUI); },
-                            [](bool b) { Config::setDebugEnabled(DC::GUI, b); }),
-                         subToggle("Bed Defense",
-                            [] { return Config::isDebugEnabled(DC::BedDefense); },
-                            [](bool b) { Config::setDebugEnabled(DC::BedDefense, b); })}});
+                            [](bool b) { Config::setDebugEnabled(DC::GUI, b); })}});
       s_lbWins.push_back(std::move(w));
     }
 
@@ -1186,7 +1234,7 @@ static void renderLayoutB(float mx, float my, bool lClick, bool clickEvent,
     }
     RenderUtils::drawCircle(win.x + 15.0f, win.y + titleH * 0.5f, 3.5f, accent(), A);
     glEnable(GL_TEXTURE_2D);
-    g_guiFont.drawString(win.x + 28.0f, win.y + titleH * 0.5f - 6.0f, win.title,
+    g_guiFont.drawString(win.x + 28.0f, textY(win.y, titleH, 0.52f), win.title,
                          applyAlpha(textPrimary(), s_animAlpha), 0.52f);
     drawCaret(win.x + ww - 16.0f, win.y + titleH * 0.5f, 3.5f, win.open,
               textMuted(), s_animAlpha);
@@ -1196,7 +1244,11 @@ static void renderLayoutB(float mx, float my, bool lClick, bool clickEvent,
 
     if (win.open) {
       glEnable(GL_SCISSOR_TEST);
-      glScissor((int)win.x, (int)(sh - (win.y + drawnH)), (int)ww, (int)(drawnH - titleH));
+      {
+        const float gs = ClickGUIHelpers::guiScale();
+        glScissor((int)(win.x * gs), (int)((sh - (win.y + drawnH)) * gs),
+                  (int)(ww * gs), (int)((drawnH - titleH) * gs));
+      }
 
       float ry = win.y + titleH - win.scrollOffset;
             for (size_t mi = 0; mi < win.mods.size(); ++mi) {
@@ -1220,6 +1272,7 @@ static void renderLayoutB(float mx, float my, bool lClick, bool clickEvent,
         bool hov = inVisibleArea && isHovered(mx, my, win.x, ry, ww, rowH) && isHit;
 
         static std::unordered_map<int, float> s_rowHov;
+        if (s_rowHov.size() > 1024) s_rowHov.clear();
         int rk = (int)(win.x * 2) * 100003 + (int)(ry * 2);
         float &rhv = s_rowHov[rk];
         rhv += ((hov ? 1.0f : 0.0f) - rhv) * 0.2f;
@@ -1248,7 +1301,7 @@ static void renderLayoutB(float mx, float my, bool lClick, bool clickEvent,
           drawChevron(win.x + ww - 36, dcy, 4.0f, m.expanded,
                       m.expanded ? accent() : textMuted(), s_animAlpha);
         glEnable(GL_TEXTURE_2D);
-        g_guiFont.drawString(win.x + 16, ry + rowH * 0.5f - 6.5f, m.name,
+        g_guiFont.drawString(win.x + 16, textY(ry, rowH, 0.5f), m.name,
                              applyAlpha(on ? textPrimary() : textSecondary(),
                                         s_animAlpha), 0.5f);
         if (clickEvent && isHit && hov && s_dragWin < 0) {
@@ -1339,7 +1392,7 @@ static void renderLayoutB(float mx, float my, bool lClick, bool clickEvent,
             }
 
             glEnable(GL_TEXTURE_2D);
-            g_guiFont.drawString(lx, ry + subHeight * 0.5f - 6.0f, sb.name,
+            g_guiFont.drawString(lx, textY(ry, subHeight, 0.45f), sb.name,
                                  applyAlpha(son ? textPrimary() : textSecondary(),
                                             subFade), 0.45f);
             glDisable(GL_TEXTURE_2D);
@@ -1352,7 +1405,7 @@ static void renderLayoutB(float mx, float my, bool lClick, bool clickEvent,
           if (sb.kind == LbKind::Slider) {
             float sval = sb.fget();
             glEnable(GL_TEXTURE_2D);
-            g_guiFont.drawString(lx, ry + 8.0f, sb.name,
+            g_guiFont.drawString(lx, textY(ry + 1.0f, 25.0f, 0.42f), sb.name,
                                  applyAlpha(textSecondary(), subFade), 0.42f);
             glDisable(GL_TEXTURE_2D);
 
@@ -1395,7 +1448,7 @@ static void renderLayoutB(float mx, float my, bool lClick, bool clickEvent,
             drawCaret(boxX + boxW - 13.0f, boxY + boxH * 0.5f, 3.5f, sb.open,
                       textSecondary(), subFade);
             glEnable(GL_TEXTURE_2D);
-            g_guiFont.drawString(boxX + 10, boxY + boxH * 0.5f - 6.0f,
+            g_guiFont.drawString(boxX + 10, textY(boxY, boxH, 0.44f),
                                  cur ? cur : "",
                                  applyAlpha(textPrimary(), subFade), 0.44f);
             glDisable(GL_TEXTURE_2D);
@@ -1417,7 +1470,7 @@ static void renderLayoutB(float mx, float my, bool lClick, bool clickEvent,
                   RenderUtils::drawCircle(boxX + boxW - 14, oy + kDdOptH * 0.5f,
                                           3.0f, accent(), subFade);
                 glEnable(GL_TEXTURE_2D);
-                g_guiFont.drawString(boxX + 12, oy + kDdOptH * 0.5f - 6.0f,
+                g_guiFont.drawString(boxX + 12, textY(oy, kDdOptH, 0.43f),
                                      sb.choices[k],
                                      applyAlpha(sel ? textPrimary()
                                                     : textSecondary(),
@@ -1445,7 +1498,7 @@ static void renderLayoutB(float mx, float my, bool lClick, bool clickEvent,
                   (((hb >> 24) & 0xFF) / 255.0f) * 0.7f * A);
             }
             glEnable(GL_TEXTURE_2D);
-            g_guiFont.drawString(lx, ry + subHeight * 0.5f - 6.0f, sb.name,
+            g_guiFont.drawString(lx, textY(ry, subHeight, 0.44f), sb.name,
                                  applyAlpha(shov ? textPrimary()
                                                  : textSecondary(),
                                             subFade),
@@ -1454,7 +1507,7 @@ static void renderLayoutB(float mx, float my, bool lClick, bool clickEvent,
               const std::string value = sb.sget();
               const float valueWidth =
                   g_guiFont.getStringWidth(value) * (0.38f / 0.5f);
-              g_guiFont.drawString(rx - valueWidth, ry + subHeight * 0.5f - 5.0f,
+              g_guiFont.drawString(rx - valueWidth, textY(ry, subHeight, 0.38f),
                                    value.c_str(), applyAlpha(accent(), subFade),
                                    0.38f);
             }
@@ -1495,7 +1548,7 @@ static void renderLayoutB(float mx, float my, bool lClick, bool clickEvent,
             }
 
             glEnable(GL_TEXTURE_2D);
-            g_guiFont.drawString(boxX + 8.0f, boxY + boxH * 0.5f - 6.0f, dispText,
+            g_guiFont.drawString(boxX + 8.0f, textY(boxY, boxH, 0.44f), dispText,
                                  applyAlpha(textPrimary(), subFade), 0.44f);
             glDisable(GL_TEXTURE_2D);
 
@@ -1598,9 +1651,8 @@ static void renderLayoutB(float mx, float my, bool lClick, bool clickEvent,
       }
       glEnable(GL_TEXTURE_2D);
       DWORD tc = sel ? accent() : (hov ? 0xFFFFFFFF : textSecondary());
-      float lblW = g_guiFont.getStringWidth(lyLbl[i]) * (0.4f / 0.5f);
-      g_guiFont.drawString(chX + cW * 0.5f - lblW * 0.5f - 3.5f, segY + 0.5f, lyLbl[i],
-                           applyAlpha(tc, s_animAlpha), 0.4f);
+      drawTextC(chX, segY, cW, segH, lyLbl[i], applyAlpha(tc, s_animAlpha),
+                0.4f);
       glDisable(GL_TEXTURE_2D);
       if (clickEvent && hov && !sel)
         Config::setClickGuiLayout(lyLbl[i]);
@@ -1633,9 +1685,55 @@ void ClickGUI::handleScrollB(float mx, float my, int delta) {
   }
 }
 
+namespace {
+struct GuiFrameTimer {
+  LARGE_INTEGER t0{};
+  bool gpu = false;
+  static double toMs(LONGLONG ticks) {
+    static LARGE_INTEGER freq = [] {
+      LARGE_INTEGER f; QueryPerformanceFrequency(&f); return f;
+    }();
+    return (double)ticks * 1000.0 / (double)freq.QuadPart;
+  }
+  GuiFrameTimer() {
+    using namespace ClickGUIState;
+    gpu = false;
+    QueryPerformanceCounter(&t0);
+
+    static LARGE_INTEGER s_last{};
+    if (s_last.QuadPart != 0) {
+      double dt = toMs(t0.QuadPart - s_last.QuadPart);
+      if (dt > 0.01) {
+        float fps = (float)(1000.0 / dt);
+        g_perfFps = g_perfFps <= 0.0f ? fps : g_perfFps * 0.95f + fps * 0.05f;
+      }
+    }
+    s_last = t0;
+  }
+  ~GuiFrameTimer() {
+    using namespace ClickGUIState;
+    if (!s_open) return;
+    LARGE_INTEGER t1;
+    QueryPerformanceCounter(&t1);
+    float cpu = (float)toMs(t1.QuadPart - t0.QuadPart);
+    g_perfGuiCpuMs = g_perfGuiCpuMs * 0.9f + cpu * 0.1f;
+    if (gpu) {
+      glFinish();
+      QueryPerformanceCounter(&t1);
+      float total = (float)toMs(t1.QuadPart - t0.QuadPart);
+      g_perfGuiMs = g_perfGuiMs * 0.9f + total * 0.1f;
+    } else {
+      g_perfGuiMs = g_perfGuiCpuMs;
+    }
+  }
+};
+} // namespace
+
 void ClickGUI::render(HDC hdc) {
+  GuiFrameTimer _frameTimer;
   HWND hwnd = WindowFromDC(hdc);
   updateInput(hwnd);
+  ClickGUIHelpers::beginFrame();
 
   if (s_open) {
     static int focusTick = 0;
@@ -1701,7 +1799,7 @@ void ClickGUI::render(HDC hdc) {
         default: r = v; g = p; b = q; break;
       }
       DWORD rgb = 0xFF000000u | ((uint8_t)(r * 255) << 16) | ((uint8_t)(g * 255) << 8) | (uint8_t)(b * 255);
-      Config::setThemeColor(rgb);
+      Config::setThemeColorLive(rgb);
     }
   }
 
@@ -1766,6 +1864,32 @@ void ClickGUI::render(HDC hdc) {
     }
   }
 
+  if (s_waitingPluginKeybind) {
+    JNIEnv *kenv = lc ? lc->getEnv() : nullptr;
+    jobject target = (jobject)s_waitingPluginKeybind;
+    bool done = !s_open || !kenv;
+    for (int k = 8; !done && k < 255; ++k) {
+      if (k == VK_SHIFT || k == VK_CONTROL || k == VK_MENU) continue;
+      if ((GetAsyncKeyState(k) & 0x8000) == 0) continue;
+      if (k == VK_ESCAPE) {
+        done = true;
+      } else if (k == VK_BACK || k == VK_DELETE) {
+        ClickGUIBridge::setKeybindValue(target, 0);
+        done = true;
+      } else {
+        const int code = ClickGUIBridge::vkToLwjgl(k);
+        if (code > 0) {
+          ClickGUIBridge::setKeybindValue(target, code);
+          done = true;
+        }
+      }
+    }
+    if (done) {
+      if (kenv) kenv->DeleteGlobalRef(target);
+      s_waitingPluginKeybind = nullptr;
+    }
+  }
+
   float alphaDiff = s_targetAlpha - s_animAlpha;
   s_animAlpha += alphaDiff * 0.18f;
   s_openingScale = 0.94f + 0.06f * easeOut(s_animAlpha);
@@ -1803,11 +1927,21 @@ void ClickGUI::render(HDC hdc) {
   glMatrixMode(GL_MODELVIEW);
   glLoadIdentity();
 
+  const float uiScale = Config::getClickGuiScale();
+  ClickGUIHelpers::setGuiScale(uiScale);
+  struct FontPixelScaleGuard {
+    explicit FontPixelScaleGuard(float s) { FontRenderer::setPixelScale(s); }
+    ~FontPixelScaleGuard() { FontRenderer::setPixelScale(1.0f); }
+  } fontPixelScaleGuard(uiScale);
+  glScalef(uiScale, uiScale, 1.0f);
+  sw /= uiScale;
+  sh /= uiScale;
+
   POINT pt;
   GetCursorPos(&pt);
   ScreenToClient(hwnd, &pt);
-  float mx = (float)pt.x;
-  float my = (float)pt.y;
+  float mx = (float)pt.x / uiScale;
+  float my = (float)pt.y / uiScale;
 
   HWND fgWnd = GetForegroundWindow();
   bool isWindowActive = (fgWnd == hwnd || IsChild(hwnd, fgWnd));
@@ -1830,7 +1964,6 @@ void ClickGUI::render(HDC hdc) {
 
   if (Config::getClickGuiLayout() == "B") {
     RenderUtils::drawRect(0, 0, sw, sh, applyAlpha(0xB0000000, s_animAlpha));
-    drawThemeBackground(sw, sh, mx, my, s_animAlpha);
     renderLayoutB(mx, my, lClick, clickEvent, rClickEvent, sw, sh);
     return;
   }
@@ -1839,7 +1972,7 @@ void ClickGUI::render(HDC hdc) {
   constexpr float kMinGuiHeight = 520.0f;
   constexpr float kScreenMargin = 8.0f;
   static bool geometryLoaded = false;
-  static int resizeEdges = 0; // 1=left, 2=right, 4=top, 8=bottom
+  static int resizeEdges = 0;
   static float resizeMouseX = 0.0f, resizeMouseY = 0.0f;
   static float resizeX = 0.0f, resizeY = 0.0f;
   static float resizeW = 0.0f, resizeH = 0.0f;
@@ -1870,7 +2003,13 @@ void ClickGUI::render(HDC hdc) {
     RenderUtils::drawRect(0, 0, sw, sh, applyAlpha(dim, s_animAlpha));
   }
 
-  drawThemeBackground(sw, sh, mx, my, s_animAlpha);
+  if (Config::isClickGuiBgGlow()) {
+    const float os = s_openingScale;
+    const float bw = g_w * os, bh = g_h * os;
+    drawThemeBackgroundClipped(sw, sh, mx, my, s_animAlpha,
+                               g_x + (g_w - bw) * 0.5f, g_y + (g_h - bh) * 0.5f,
+                               bw, bh, panelRadius() * os);
+  }
 
   GlGuard::GlMatrixGuard _gMvInner(GL_MODELVIEW);
   float centerX = g_x + g_w / 2;
@@ -1883,6 +2022,19 @@ void ClickGUI::render(HDC hdc) {
     mx = centerX + (mx - centerX) / s_openingScale;
     my = centerY + (my - centerY) / s_openingScale;
   }
+
+  static bool s_resizeCursorShown = false;
+  auto setResizeCursor = [](LPCSTR id) {
+    SetCursor(LoadCursorA(nullptr, id));
+    s_resizeCursorShown = true;
+  };
+  auto clearResizeCursor = []() {
+    if (!s_resizeCursorShown) return;
+    SetCursor(LoadCursorA(nullptr, IDC_ARROW));
+    s_resizeCursorShown = false;
+  };
+
+  if (!(s_open && s_animAlpha >= 0.5f)) clearResizeCursor();
 
   if (s_open && s_animAlpha >= 0.5f) {
     constexpr float edgeHit = 8.0f;
@@ -1903,25 +2055,29 @@ void ClickGUI::render(HDC hdc) {
     if (!s_dragging) {
       if (resizeEdges != 0) {
         if ((resizeEdges & 1 && resizeEdges & 4) || (resizeEdges & 2 && resizeEdges & 8)) {
-          SetCursor(LoadCursorA(nullptr, IDC_SIZENWSE));
+          setResizeCursor(IDC_SIZENWSE);
         } else if ((resizeEdges & 2 && resizeEdges & 4) || (resizeEdges & 1 && resizeEdges & 8)) {
-          SetCursor(LoadCursorA(nullptr, IDC_SIZENESW));
+          setResizeCursor(IDC_SIZENESW);
         } else if (resizeEdges & 1 || resizeEdges & 2) {
-          SetCursor(LoadCursorA(nullptr, IDC_SIZEWE));
+          setResizeCursor(IDC_SIZEWE);
         } else if (resizeEdges & 4 || resizeEdges & 8) {
-          SetCursor(LoadCursorA(nullptr, IDC_SIZENS));
+          setResizeCursor(IDC_SIZENS);
         }
       } else if (insideGripBR || (nearRight && nearBottom)) {
-        SetCursor(LoadCursorA(nullptr, IDC_SIZENWSE));
+        setResizeCursor(IDC_SIZENWSE);
       } else if (nearLeft && nearTop) {
-        SetCursor(LoadCursorA(nullptr, IDC_SIZENWSE));
+        setResizeCursor(IDC_SIZENWSE);
       } else if ((nearRight && nearTop) || (nearLeft && nearBottom)) {
-        SetCursor(LoadCursorA(nullptr, IDC_SIZENESW));
+        setResizeCursor(IDC_SIZENESW);
       } else if (nearLeft || nearRight) {
-        SetCursor(LoadCursorA(nullptr, IDC_SIZEWE));
+        setResizeCursor(IDC_SIZEWE);
       } else if (nearTop || nearBottom) {
-        SetCursor(LoadCursorA(nullptr, IDC_SIZENS));
+        setResizeCursor(IDC_SIZENS);
+      } else {
+        clearResizeCursor();
       }
+    } else {
+      clearResizeCursor();
     }
 
     if (clickEvent && resizeEdges == 0 && !s_dragging) {
@@ -2052,20 +2208,75 @@ void ClickGUI::render(HDC hdc) {
 
   {
     float lmX = mainX + 16.0f, lmY = mainY + 15.0f, lmS = 30.0f;
-    glDisable(GL_TEXTURE_2D);
-    RenderUtils::drawGlow(lmX, lmY, lmS, lmS, 8.0f, accent(), 0.22f * s_animAlpha);
-    RenderUtils::drawRoundedRect(lmX, lmY, lmS, lmS, 8.0f, accent(), s_animAlpha);
-    RenderUtils::drawRoundedRect(lmX + 3, lmY + 2, lmS - 6, lmS * 0.45f, 6.0f,
-                                 0xFFFFFFFF, 0.12f * s_animAlpha);
-    glEnable(GL_TEXTURE_2D);
-    float oW = g_guiFont.getStringWidth("O");
-    g_guiFont.drawString(lmX + lmS * 0.5f - oW * 0.5f + 1.0f, lmY + 4.0f, "O",
-                         applyAlpha(0xFFFFFFFF, s_animAlpha));
+    const GLuint logoTex = sidebarLogoTexture();
+    if (logoTex) {
+      const float logoH = 34.0f;
+      const float logoW = logoH * (float)s_sidebarLogoW / (float)s_sidebarLogoH;
+      const float lx = lmX + (lmS - logoW) * 0.5f;
+      const float ly = lmY + (lmS - logoH) * 0.5f;
+      glDisable(GL_TEXTURE_2D);
+      RenderUtils::drawGlow(lx + 3.0f, ly + 4.0f, logoW - 6.0f, logoH - 8.0f,
+                            10.0f, accent(), 0.20f * s_animAlpha);
+      glEnable(GL_TEXTURE_2D);
+      glBindTexture(GL_TEXTURE_2D, logoTex);
+      glColor4f(1.0f, 1.0f, 1.0f, s_animAlpha);
+      glBegin(GL_QUADS);
+      glTexCoord2f(0.0f, 0.0f); glVertex2f(lx, ly);
+      glTexCoord2f(1.0f, 0.0f); glVertex2f(lx + logoW, ly);
+      glTexCoord2f(1.0f, 1.0f); glVertex2f(lx + logoW, ly + logoH);
+      glTexCoord2f(0.0f, 1.0f); glVertex2f(lx, ly + logoH);
+      glEnd();
+      glBindTexture(GL_TEXTURE_2D, 0);
+    } else {
+      glDisable(GL_TEXTURE_2D);
+      RenderUtils::drawGlow(lmX, lmY, lmS, lmS, 8.0f, accent(), 0.22f * s_animAlpha);
+      RenderUtils::drawRoundedRect(lmX, lmY, lmS, lmS, 8.0f, accent(), s_animAlpha);
+      RenderUtils::drawRoundedRect(lmX + 3, lmY + 2, lmS - 6, lmS * 0.45f, 6.0f,
+                                   0xFFFFFFFF, 0.12f * s_animAlpha);
+      glEnable(GL_TEXTURE_2D);
+      drawTextC(lmX, lmY, lmS, lmS, "O", applyAlpha(0xFFFFFFFF, s_animAlpha),
+                0.5f);
+    }
   }
-  g_guiFont.drawString(mainX + 56, mainY + 22.0f, "OVSON",
-                       applyAlpha(textPrimary(), s_animAlpha));
-  g_guiFont.drawString(mainX + 56, mainY + 40.0f, "OVERLAY",
-                       applyAlpha(accent(), s_animAlpha), 0.45f);
+  {
+    struct HeaderStatus { std::string text; DWORD dot; };
+    static HeaderStatus s_status{"Not connected", 0xFF6B7280};
+    static ULONGLONG s_statusAt = 0;
+    const ULONGLONG nowMs = GetTickCount64();
+    if (s_statusAt == 0 || nowMs - s_statusAt > 500) {
+      s_statusAt = nowMs;
+      if (OVson::isInReplay()) {
+        s_status = {"Watching replay", 0xFFA78BFA};
+      } else if (OVson::isInPreGameLobby()) {
+        s_status = {"Pre-game lobby", 0xFFFBBF24};
+      } else if (OVson::isInHypixelGame()) {
+        std::string map = OVson::Bedwars::Runtime::instance().snapshot().mapName;
+        s_status = {map.empty() ? std::string("In game") : "In game - " + map,
+                    0xFF3DDC84};
+      } else if (getServerIp() != "Singleplayer") {
+        s_status = {"Lobby", 0xFF60A5FA};
+      } else {
+        s_status = {"Not connected", 0xFF6B7280};
+      }
+    }
+
+    const float blockCy = mainY + 30.0f;
+    const float titleS = 0.52f, subS = 0.36f;
+    const float textX = mainX + 56.0f;
+    const float titleCy = blockCy - 7.0f, subCy = blockCy + 9.0f;
+    g_guiFont.drawString(textX, textY(titleCy - 8.0f, 16.0f, titleS), "OVSON",
+                         applyAlpha(textPrimary(), s_animAlpha), titleS);
+
+    const float maxW = sidebarW - 56.0f - 14.0f - 10.0f;
+    std::string st = s_status.text;
+    while (st.size() > 4 && textW(st, subS) > maxW)
+      st = st.substr(0, st.size() - 4) + "...";
+    glDisable(GL_TEXTURE_2D);
+    RenderUtils::drawCircle(textX + 3.0f, subCy, 2.6f, s_status.dot, s_animAlpha);
+    glEnable(GL_TEXTURE_2D);
+    g_guiFont.drawString(textX + 10.0f, textY(subCy - 8.0f, 16.0f, subS), st,
+                         applyAlpha(textSecondary(), s_animAlpha), subS);
+  }
 
   {
      static const char *tabNm[] = {"Visuals", "Players", "Tags", "Settings",
@@ -2073,18 +2284,16 @@ void ClickGUI::render(HDC hdc) {
                                    "Bedwars"};
     int ti = (s_targetTab >= 0 && s_targetTab < 9) ? s_targetTab : 0;
     float hbX = mainX + sidebarW + 30.0f, hbY = mainY + 22.0f;
-    // getStringWidth() is measured at scale 0.5, so visual width of
-    // drawString(text, S) == getStringWidth(text) * (S / 0.5).
     float ox = hbX;
-    g_guiFont.drawString(ox, hbY, "OVSON",
-                         applyAlpha(textPrimary(), s_animAlpha));   // scale 0.5
+    g_guiFont.drawString(ox, textY(hbY - 7.0f, 34.0f, 0.5f), "OVSON",
+                         applyAlpha(textPrimary(), s_animAlpha));
     ox += g_guiFont.getStringWidth("OVSON") + 8.0f;
-    g_guiFont.drawString(ox, hbY + 1.0f, "OVERLAY",
+    g_guiFont.drawString(ox, textY(hbY - 7.0f, 34.0f, 0.42f), "OVERLAY",
                          applyAlpha(accent(), s_animAlpha), 0.42f);
     ox += g_guiFont.getStringWidth("OVERLAY") * (0.42f / 0.5f) + 10.0f;
 
     std::string bc = std::string("/  ") + (!s_moduleSearch.empty() ? "Search" : tabNm[ti]);
-    g_guiFont.drawString(ox, hbY + 1.0f, bc.c_str(),
+    g_guiFont.drawString(ox, textY(hbY - 7.0f, 34.0f, 0.42f), bc.c_str(),
                          applyAlpha(textMuted(), s_animAlpha), 0.42f);
 
     ox += g_guiFont.getStringWidth(bc.c_str()) * (0.42f / 0.5f) + 25.0f;
@@ -2146,7 +2355,7 @@ void ClickGUI::render(HDC hdc) {
         }
     }
 
-    g_guiFont.drawString(ox + 14.0f, searchY + 7.0f, dispSearch, 
+    g_guiFont.drawString(ox + 14.0f, textY(searchY, searchH, 0.48f), dispSearch,
                          applyAlpha(s_typingModuleSearch ? 0xFFFFFFFF : 0xFF606065, s_animAlpha), 0.48f);
 
     if (showClear) {
@@ -2168,7 +2377,7 @@ void ClickGUI::render(HDC hdc) {
         glEnable(GL_TEXTURE_2D);
     }
     if (chipX > searchBarEndX + 12.0f) {
-        float chipY = mainY + 17.0f;
+        float chipY = searchY + (searchH - chipH) * 0.5f;
         glDisable(GL_TEXTURE_2D);
         DWORD cb = ClickGUITheme::surface2();
         RenderUtils::drawRoundedRect(chipX, chipY, chipW, chipH, chipH * 0.5f, cb,
@@ -2180,7 +2389,7 @@ void ClickGUI::render(HDC hdc) {
         RenderUtils::drawCircle(chipX + 13.0f, chipY + chipH * 0.5f, 3.0f,
                                 ClickGUITheme::online(), s_animAlpha);
         glEnable(GL_TEXTURE_2D);
-        g_guiFont.drawString(chipX + 21.0f, chipY + 4.5f,
+        g_guiFont.drawString(chipX + 21.0f, textY(chipY, chipH, 0.4f),
                              srv.c_str(), applyAlpha(textSecondary(), s_animAlpha),
                              0.4f);
     }
@@ -2229,34 +2438,39 @@ void ClickGUI::render(HDC hdc) {
   const float tabRowH =
       std::clamp((g_h - tabStartY - 94.0f) / 9.0f, 36.0f, 48.0f);
   float targetY = tabStartY + (s_targetTab * tabRowH);
-  s_tabIndicatorY += (targetY - s_tabIndicatorY) * 0.22f;
+  animTo(s_tabIndicatorY, targetY, 16.0f);
 
   glDisable(GL_TEXTURE_2D);
   drawThemeTabIndicator(mainX + 12, mainY + s_tabIndicatorY - 10.0f,
                          sidebarW - 24, 42.0f, s_animAlpha);
   glEnable(GL_TEXTURE_2D);
 
+  static float s_contentSlideY = 0.0f;
   if (s_activeTab != s_targetTab) {
-    s_contentAlpha -= 0.20f;
+    const float dir = (s_targetTab > s_activeTab) ? 1.0f : -1.0f;
+    s_contentAlpha -= 12.0f * ClickGUIHelpers::frameDt();
+    animTo(s_contentSlideY, -14.0f * dir, 18.0f);
     if (s_contentAlpha <= 0.0f) {
       s_activeTab = s_targetTab;
-      s_contentSlide = 18.0f;
+      s_contentSlide = 0.0f;
+      s_contentSlideY = 22.0f * dir;
       s_targetScroll = 0.0f;
       s_scrollOffset = 0.0f;
       s_maxScroll = 0.0f;
     }
   } else {
-    s_contentAlpha += 0.20f;
+    s_contentAlpha += 9.0f * ClickGUIHelpers::frameDt();
     if (s_contentAlpha > 1.0f)
       s_contentAlpha = 1.0f;
-    s_contentSlide += (0.0f - s_contentSlide) * 0.18f;
+    animTo(s_contentSlide, 0.0f, 12.0f);
+    animTo(s_contentSlideY, 0.0f, 14.0f);
   }
 
   if (s_targetScroll < 0)
     s_targetScroll = 0;
   if (s_targetScroll > s_maxScroll)
     s_targetScroll = s_maxScroll;
-  s_scrollOffset += (s_targetScroll - s_scrollOffset) * 0.18f;
+  animTo(s_scrollOffset, s_targetScroll, 12.0f);
 
   const char *tabs[] = {"Visuals", "Players", "Tags",  "Settings",
                         "Colors",  "Debug",   "Utils", "Plugins",
@@ -2267,7 +2481,7 @@ void ClickGUI::render(HDC hdc) {
     
     static float s_tabHov[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
     float wantHov = (hover && s_targetTab != i) ? 1.0f : 0.0f;
-    s_tabHov[i] += (wantHov - s_tabHov[i]) * 0.2f;
+    animTo(s_tabHov[i], wantHov, 14.0f);
     if (s_tabHov[i] > 0.01f) {
         glDisable(GL_TEXTURE_2D);
         if (ClickGUITheme::style() == ClickGUITheme::Style::LiquidGlass) {
@@ -2297,7 +2511,12 @@ void ClickGUI::render(HDC hdc) {
     if (clickEvent && hover) {
       s_targetTab = i;
       s_isDropdownOpen = false;
+      if (!s_typingSearch && !s_typingProfileName &&
+          !(s_typingMuteTagPlayer && s_muteTagPlayerInput.empty()))
+        handleMessage(WM_CHAR, 13, 0);
+      stopTyping();
       ClickGUIHelpers::cancelInlineEditors();
+      ClickGUIBridge::commitInput();
     }
     ty += tabRowH;
   }
@@ -2327,8 +2546,8 @@ void ClickGUI::render(HDC hdc) {
       }
       glEnable(GL_TEXTURE_2D);
       DWORD tc = sel ? accent() : (hov ? 0xFFFFFFFF : textSecondary());
-      g_guiFont.drawString(chX + cW * 0.5f - 4.0f, segY + 8.0f, lyLbl[i],
-                           applyAlpha(tc, s_animAlpha), 0.4f);
+      drawTextC(chX, segY, cW, segH, lyLbl[i], applyAlpha(tc, s_animAlpha),
+                0.4f);
       glDisable(GL_TEXTURE_2D);
       if (clickEvent && hov && !sel)
         Config::setClickGuiLayout(lyLbl[i]);
@@ -2369,9 +2588,8 @@ void ClickGUI::render(HDC hdc) {
       }
       glEnable(GL_TEXTURE_2D);
       DWORD tc = sel ? accent() : (hov ? 0xFFFFFFFF : textSecondary());
-      float lblW = g_guiFont.getStringWidth(thLbl[i]) * (0.4f / 0.5f);
-      g_guiFont.drawString(chX + cW * 0.5f - lblW * 0.5f - 2.0f, segY + 6.0f, thLbl[i],
-                           applyAlpha(tc, s_animAlpha), 0.4f);
+      drawTextC(chX, segY, cW, segH, thLbl[i], applyAlpha(tc, s_animAlpha),
+                0.4f);
       glDisable(GL_TEXTURE_2D);
       if (clickEvent && hov && !sel) {
         Config::setClickGuiTheme(thId[i]);
@@ -2383,17 +2601,18 @@ void ClickGUI::render(HDC hdc) {
 
   float cx = mainX + sidebarW + 30 + s_contentSlide;
   float startCy = mainY + 86;
-  float cy = startCy - s_scrollOffset;
+  float cy = startCy - s_scrollOffset + s_contentSlideY;
   float alpha = s_animAlpha * s_contentAlpha;
 
   glEnable(GL_SCISSOR_TEST);
-  glScissor((int)(mainX + sidebarW), (int)(sh - (mainY + g_h - 10)),
-            (int)(g_w - sidebarW), (int)(g_h - 70));
+  glScissor((int)((mainX + sidebarW) * uiScale),
+            (int)((sh - (mainY + g_h - 10)) * uiScale),
+            (int)((g_w - sidebarW) * uiScale), (int)((g_h - 70) * uiScale));
 
   const float contentMinX = mainX + sidebarW;
-  const float contentMaxX = mainX + g_w - 14.0f; // exclude right scrollbar
-  const float contentMinY = mainY + 62.0f;        // below top header
-  const float contentMaxY = mainY + g_h - 10.0f;  // above bottom margin
+  const float contentMaxX = mainX + g_w - 14.0f;
+  const float contentMinY = mainY + 62.0f;
+  const float contentMaxY = mainY + g_h - 10.0f;
   const bool mouseInContentArea = (mx >= contentMinX && mx <= contentMaxX &&
                                    my >= contentMinY && my <= contentMaxY);
 
@@ -2404,12 +2623,35 @@ void ClickGUI::render(HDC hdc) {
 
   if (!s_moduleSearch.empty()) {
     float startSearchCy = cy;
-    Tabs::renderVisuals (ctx); 
-    Tabs::renderUtils   (ctx);
-    Tabs::renderBedwars (ctx);
-    Tabs::renderSettings(ctx);
-    Tabs::renderPlugins (ctx);
-    Tabs::renderCustomScripts(ctx);
+    auto searchSection = [&](const char *tabName, auto renderFn) {
+      const float headerH = 30.0f;
+      const float before = cy;
+      cy += headerH;
+      const float contentStart = cy;
+      renderFn(ctx);
+      if (cy <= contentStart + 1.0f) {
+        cy = before;
+        return;
+      }
+      const float hy = before + 4.0f;
+      glDisable(GL_TEXTURE_2D);
+      RenderUtils::drawCircle(cx + 3.0f, hy + 8.0f, 3.0f, accent(), alpha);
+      glEnable(GL_TEXTURE_2D);
+      g_guiFont.drawString(cx + 12.0f, ClickGUIHelpers::textY(hy, 16.0f, 0.36f),
+                           tabName, applyAlpha(textMuted(), alpha), 0.36f);
+      const float lw = ClickGUIHelpers::textW(tabName, 0.36f);
+      glDisable(GL_TEXTURE_2D);
+      RenderUtils::drawRect(cx + 20.0f + lw, hy + 8.0f,
+                            (mainX + g_w - 30.0f) - (cx + 20.0f + lw), 1.0f,
+                            0xFFFFFFFF, 0.06f * alpha);
+      glEnable(GL_TEXTURE_2D);
+    };
+    searchSection("VISUALS",  [](TabCtx &c) { Tabs::renderVisuals(c); });
+    searchSection("UTILS",    [](TabCtx &c) { Tabs::renderUtils(c); });
+    searchSection("BEDWARS",  [](TabCtx &c) { Tabs::renderBedwars(c); });
+    searchSection("SETTINGS", [](TabCtx &c) { Tabs::renderSettings(c); });
+    searchSection("PLUGINS",  [](TabCtx &c) { Tabs::renderPlugins(c); });
+    searchSection("SCRIPTS",  [](TabCtx &c) { Tabs::renderCustomScripts(c); });
 
     if (cy <= startSearchCy + 2.0f) {
       std::string noMatch = "No results found for \"" + s_moduleSearch + "\"";
@@ -2432,7 +2674,7 @@ void ClickGUI::render(HDC hdc) {
     }
   }
 
-  float contentHeight = (cy + s_scrollOffset) - startCy;
+  float contentHeight = (cy + s_scrollOffset - s_contentSlideY) - startCy;
   float visibleHeight = g_h - 110.0f;
   s_maxScroll = (contentHeight > visibleHeight)
                     ? (contentHeight - visibleHeight + 40.0f)

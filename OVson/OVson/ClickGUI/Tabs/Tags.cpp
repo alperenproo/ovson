@@ -1,4 +1,5 @@
 #include "Tabs.h"
+#include "../../Logic/TeamColors.h"
 #include "../State.h"
 #include "../Theme.h"
 #include "../Helpers.h"
@@ -39,17 +40,17 @@ void renderTags(TabCtx &ctx) {
   }
 
   if (shouldShowInSearch("Enable Tags", "Master switch for all tagging services")) {
-    float cardH = 64.0f;
+    float cardH = kCardTopH;
     bool tagsEnabled = Config::isTagsEnabled();
     bool hCard = isHovered(mx, my, cardX, cy, cardW, cardH);
 
     glDisable(GL_TEXTURE_2D);
     drawThemeCard(cardX, cy, cardW, cardH, hCard, alpha);
-    drawSwitch(10, swX, cy + 19.0f, tagsEnabled, hCard, alpha);
+    drawSwitch(10, swX, cardSwitchY(cy), tagsEnabled, hCard, alpha);
     glEnable(GL_TEXTURE_2D);
 
-    g_guiFont.drawString(cx, cy + 12.0f, "Enable Tags", applyAlpha(0xFFFFFFFF, alpha), 0.46f);
-    g_guiFont.drawString(cx, cy + 30.0f, "Master switch for all tagging services", applyAlpha(0xFFA0A0A5, alpha), 0.38f);
+    g_guiFont.drawString(cx, cardTitleY(cy), "Enable Tags", applyAlpha(0xFFFFFFFF, alpha), kCardTitleScale);
+    g_guiFont.drawString(cx, cardDescY(cy), "Master switch for all tagging services", applyAlpha(0xFFA0A0A5, alpha), kCardDescScale);
 
     if (clickEvent && hCard) {
       Config::setTagsEnabled(!tagsEnabled);
@@ -58,7 +59,7 @@ void renderTags(TabCtx &ctx) {
           !tagsEnabled ? NotificationType::Success : NotificationType::Warning);
     }
 
-    cy += cardH + 12.0f;
+    cy += cardH + kCardGap;
   }
 
   bool tagsEnabled = Config::isTagsEnabled();
@@ -72,61 +73,45 @@ void renderTags(TabCtx &ctx) {
     float dropH = 32.0f;
     float dropX = cardX + cardW - dropW - 16.0f;
 
-    s_tagsDropdownAnim += (s_isTagsDropdownOpen ? 1.0f - s_tagsDropdownAnim
-                                                : 0.0f - s_tagsDropdownAnim) *
-                          0.15f;
+    animTo(s_tagsDropdownAnim, s_isTagsDropdownOpen ? 1.0f : 0.0f, 18.0f);
 
     float dropdownContentH = 0.0f;
     if (s_tagsDropdownAnim > 0.01f)
-      dropdownContentH = (kServiceCount * (dropH + 2.0f) + 8.0f) * s_tagsDropdownAnim;
+      dropdownContentH = (8.0f + 26.0f * kServiceCount + 12.0f) * s_tagsDropdownAnim;
 
-    float cardH = 64.0f + dropdownContentH;
+    float cardH = kCardTopH + dropdownContentH;
     float dropY = cy + 16.0f;
     bool hovDrop = isHovered(mx, my, dropX, dropY, dropW, dropH);
     bool hCard = isHovered(mx, my, cardX, cy, cardW, cardH);
 
     glDisable(GL_TEXTURE_2D);
     drawThemeCard(cardX, cy, cardW, cardH, hCard, alpha);
-    drawThemeCard(dropX, dropY, dropW, dropH, hovDrop, 0.9f * alpha);
     glEnable(GL_TEXTURE_2D);
 
-    g_guiFont.drawString(cx, cy + 12.0f, "Active Service", applyAlpha(0xFFFFFFFF, alpha), 0.46f);
-    g_guiFont.drawString(cx, cy + 30.0f, "Tag lookup provider to use for player scanning", applyAlpha(0xFFA0A0A5, alpha), 0.38f);
+    g_guiFont.drawString(cx, cardTitleY(cy), "Active Service", applyAlpha(0xFFFFFFFF, alpha), kCardTitleScale);
+    g_guiFont.drawString(cx, cardDescY(cy), "Tag lookup provider to use for player scanning", applyAlpha(0xFFA0A0A5, alpha), kCardDescScale);
 
-    g_guiFont.drawString(dropX + 12.0f, dropY + 7.0f, currentService,
-                         applyAlpha(0xFFFFFFFF, alpha), 0.40f);
-    drawChevron(dropX + dropW - 16.0f, dropY + dropH * 0.5f, 4.0f,
-                s_isTagsDropdownOpen, 0xFFA0A0A5, alpha);
+    drawDropdownButton(dropX, dropY, dropW, dropH, currentService.c_str(),
+                       hovDrop, s_isTagsDropdownOpen, alpha);
 
     if (clickEvent && hovDrop)
       s_isTagsDropdownOpen = !s_isTagsDropdownOpen;
 
-    if (s_tagsDropdownAnim > 0.01f) {
-      float listY = dropY + dropH + 4.0f;
-      for (int i = 0; i < kServiceCount; ++i) {
-        float itemY = listY + (i * (dropH + 2.0f));
-        bool hItem = isHovered(mx, my, dropX, itemY, dropW, dropH);
-
-        glDisable(GL_TEXTURE_2D);
-        drawThemeCard(dropX, itemY, dropW, dropH, hItem, 0.95f * alpha * s_tagsDropdownAnim);
-        glEnable(GL_TEXTURE_2D);
-
-        g_guiFont.drawString(
-            dropX + 14.0f, itemY + 7.0f, services[i],
-            applyAlpha(currentService == services[i] ? 0xFFFFFFFF : 0xFFA0A0A5,
-                       alpha * s_tagsDropdownAnim), 0.40f);
-
-        if (clickEvent && hItem && (s_tagsDropdownAnim > 0.8f)) {
-          Config::setActiveTagService(services[i]);
-          s_isTagsDropdownOpen = false;
-          NotificationManager::getInstance()->add(
-              "Tags", "Active service set to: " + std::string(services[i]),
-              NotificationType::Info);
-        }
-      }
+    int selService = -1;
+    for (int i = 0; i < kServiceCount; ++i)
+      if (currentService == services[i]) selService = i;
+    int hit = drawDropdownMenu(dropX, dropY + dropH, dropW, services,
+                               kServiceCount, selService, mx, my, clickEvent,
+                               s_tagsDropdownAnim, alpha);
+    if (hit >= 0) {
+      Config::setActiveTagService(services[hit]);
+      s_isTagsDropdownOpen = false;
+      NotificationManager::getInstance()->add(
+          "Tags", "Active service set to: " + std::string(services[hit]),
+          NotificationType::Info);
     }
 
-    cy += cardH + 12.0f;
+    cy += cardH + kCardGap;
   }
 
   if (tagsEnabled) {
@@ -140,19 +125,21 @@ void renderTags(TabCtx &ctx) {
       bool muteEnabled = Config::isMuteTagAlertsEnabled();
       bool muteSelfEnabled = Config::isMuteSelfTagAlertsEnabled();
       bool muteTeamEnabled = Config::isMuteTeamTagAlertsEnabled();
-      float cardH = muteEnabled ? 150.0f : 64.0f;
+      const float cardTarget = muteEnabled ? 150.0f : kCardTopH;
+      const float cardH = cardExpandHeight("tags.mute", cardTarget);
       bool hCard = isHovered(mx, my, cardX, cy, cardW, cardH);
       bool hTopRow = isHovered(mx, my, cardX, cy, cardW, 50.0f);
 
       glDisable(GL_TEXTURE_2D);
       drawThemeCard(cardX, cy, cardW, cardH, hCard, alpha);
-      drawSwitch(13, swX, cy + 19.0f, muteEnabled, hTopRow, alpha);
+      drawSwitch(13, swX, cardSwitchY(cy), muteEnabled, hTopRow, alpha);
+      CardClip _clip(cardX, cy, cardW, cardH, cardH != cardTarget);
       glEnable(GL_TEXTURE_2D);
 
-      g_guiFont.drawString(cx, cy + 12.0f, "Mute Tag Warnings", applyAlpha(0xFFFFFFFF, alpha), 0.46f);
-      g_guiFont.drawString(cx, cy + 30.0f, "Disable chat warnings/notifications for specified players", applyAlpha(0xFFA0A0A5, alpha), 0.38f);
+      g_guiFont.drawString(cx, cardTitleY(cy), "Mute Tag Warnings", applyAlpha(0xFFFFFFFF, alpha), kCardTitleScale);
+      g_guiFont.drawString(cx, cardDescY(cy), "Disable chat warnings/notifications for specified players", applyAlpha(0xFFA0A0A5, alpha), kCardDescScale);
 
-      if (muteEnabled) {
+      if (cardH > kCardTopH + 0.5f) {
         float muteChildAlpha = alpha;
 
         float selfY = cy + 58.0f;
@@ -162,7 +149,7 @@ void renderTags(TabCtx &ctx) {
         g_guiFont.drawString(cx + 10.0f, selfY + 18.0f, "Never warn about your own tags",
                              applyAlpha(0xFFA0A0A5, muteChildAlpha), 0.36f);
         glDisable(GL_TEXTURE_2D);
-        drawSwitch(144, swX, selfY + 5.0f, muteSelfEnabled, hSelfRow, muteChildAlpha);
+        drawSwitch(144, swX, selfY + 9.0f, muteSelfEnabled, hSelfRow, muteChildAlpha);
         glEnable(GL_TEXTURE_2D);
 
         if (clickEvent && hSelfRow) {
@@ -176,7 +163,7 @@ void renderTags(TabCtx &ctx) {
         g_guiFont.drawString(cx + 10.0f, teamY + 18.0f, "Never warn about anyone on your own team",
                              applyAlpha(0xFFA0A0A5, muteChildAlpha), 0.36f);
         glDisable(GL_TEXTURE_2D);
-        drawSwitch(145, swX, teamY + 5.0f, muteTeamEnabled, hTeamRow, muteChildAlpha);
+        drawSwitch(145, swX, teamY + 9.0f, muteTeamEnabled, hTeamRow, muteChildAlpha);
         glEnable(GL_TEXTURE_2D);
 
         if (clickEvent && hTeamRow) {
@@ -189,7 +176,7 @@ void renderTags(TabCtx &ctx) {
         Config::setMuteTagAlertsEnabled(!muteEnabled);
       }
 
-      cy += cardH + 12.0f;
+      cy += cardH + kCardGap;
     }
 
     if (shouldShowInSearch("Mute Player", "Add player to mute list muted players remove")) {
@@ -212,12 +199,12 @@ void renderTags(TabCtx &ctx) {
       drawTextInput(boxX, boxY, boxW, boxH, s_typingMuteTagPlayer, hBox, activeMuteAlpha);
       glEnable(GL_TEXTURE_2D);
 
-      g_guiFont.drawString(cx, cy + 12.0f, "Add Player to Mute List", applyAlpha(0xFFFFFFFF, activeMuteAlpha), 0.46f);
+      g_guiFont.drawString(cx, cardTitleY(cy), "Add Player to Mute List", applyAlpha(0xFFFFFFFF, activeMuteAlpha), kCardTitleScale);
 
       std::string dispMuteInput = s_typingMuteTagPlayer ? s_muteTagPlayerInput : "Enter player name...";
       if (s_typingMuteTagPlayer && (GetTickCount64() / 500) % 2 == 0)
         dispMuteInput += "|";
-      g_guiFont.drawString(boxX + 12.0f, boxY + 8.0f, dispMuteInput,
+      g_guiFont.drawString(boxX + 12.0f, textY(boxY, boxH, 0.42f), dispMuteInput,
                            applyAlpha(s_typingMuteTagPlayer ? 0xFFFFFFFF : 0xFF6C6C78, activeMuteAlpha), 0.42f);
 
       if (clickEvent && muteEnabled && hBox) {
@@ -271,7 +258,7 @@ void renderTags(TabCtx &ctx) {
         }
       }
 
-      cy += cardH + 12.0f;
+      cy += cardH + kCardGap;
     }
   }
 
@@ -339,14 +326,14 @@ void renderTags(TabCtx &ctx) {
       glEnable(GL_TEXTURE_2D);
 
       uint32_t nameCol = 0xFFFFFFFF;
-      auto itT = OVson::g_playerTeamColor.find(name);
-      if (itT != OVson::g_playerTeamColor.end()) {
-        if (itT->second == "Red")    nameCol = 0xFFFF5555;
-        else if (itT->second == "Blue")   nameCol = 0xFF5555FF;
-        else if (itT->second == "Green")  nameCol = 0xFF55FF55;
-        else if (itT->second == "Yellow") nameCol = 0xFFFFFF55;
-        else if (itT->second == "Pink")   nameCol = 0xFFFF55FF;
-        else if (itT->second == "Aqua")   nameCol = 0xFF55FFFF;
+      {
+        const std::string team = OVson::teamColors().get(name);
+        if (team == "Red")    nameCol = 0xFFFF5555;
+        else if (team == "Blue")   nameCol = 0xFF5555FF;
+        else if (team == "Green")  nameCol = 0xFF55FF55;
+        else if (team == "Yellow") nameCol = 0xFFFFFF55;
+        else if (team == "Pink")   nameCol = 0xFFFF55FF;
+        else if (team == "Aqua")   nameCol = 0xFF55FFFF;
       }
       g_guiFont.drawString(cx, cy + 9.0f, name, applyAlpha(nameCol, alpha), 0.42f);
 

@@ -33,38 +33,81 @@ void renderColors(TabCtx &ctx) {
   static std::uint32_t statPickerColor = 0xFF3D6EF5u;
 
   {
-    drawSectionLabel(cx, cy, "Accent Color", alpha);
-    cy += 26.0f;
-    std::uint32_t accentColor = Config::getThemeColor();
-    bool rainbow = Config::isChromaEnabled();
-    const bool colorChanged =
-        drawColorPicker(9000, cx, cy, (std::max)(180.0f, g_w - 230.0f),
-                        accentColor, mx, my, lClick, clickEvent, alpha,
-                        &rainbow);
-    if (colorChanged) {
-      Config::setThemeColor(accentColor);
-      s_accentInit = false;
+    static int s_colorTarget = 0;  // 0 = accent, 1 = background
+    const float pickerW = (std::max)(180.0f, g_w - 230.0f);
+    {
+      static const char *const kTargets[] = {"Accent Color", "Background Color"};
+      const float segW = (std::min)(320.0f, pickerW), segH = 28.0f;
+      const int hit = drawSegmented(cx, cy, segW, segH, kTargets, 2,
+                                    s_colorTarget, mx, my, clickEvent, alpha);
+      if (hit >= 0 && hit != s_colorTarget) {
+        s_colorTarget = hit;
+        ClickGUIHelpers::cancelInlineEditors();
+      }
+
+      if (s_colorTarget == 1 && Config::getClickGuiBgColor() != 0) {
+        const float bw = 74.0f, bh = 24.0f;
+        const float bx = cx + pickerW - bw, by = cy + (segH - bh) * 0.5f;
+        const bool hov = isHovered(mx, my, bx, by, bw, bh);
+        glDisable(GL_TEXTURE_2D);
+        drawThemeButton(bx, by, bw, bh, hov, false, alpha);
+        glEnable(GL_TEXTURE_2D);
+        const char *rl = "Reset";
+        const float tw = g_guiFont.getStringWidth(rl) * (0.38f / 0.5f);
+        g_guiFont.drawString(bx + (bw - tw) * 0.5f, textY(by, bh, 0.38f), rl,
+                             applyAlpha(hov ? 0xFFFFFFFF : 0xFFB0B0B8, alpha), 0.38f);
+        if (clickEvent && hov)
+          Config::setClickGuiBgColor(0);
+      }
+      cy += segH + 12.0f;
     }
-    if (rainbow != Config::isChromaEnabled())
-      Config::setChromaEnabled(rainbow);
-    cy += colorPickerHeight(true) + 12.0f;
-    if (rainbow) {
-      g_guiFont.drawString(cx, cy + 2.0f, "Rainbow speed",
-                           applyAlpha(0xFFA0A0A5, alpha), 0.4f);
-      float speed = Config::getChromaSpeed();
-      bool speedChanged = drawSlider(901, cx + 110.0f, cy, 150.0f, 14.0f,
-                                     speed, 10.0f, 180.0f, mx, my, lClick,
-                                     alpha);
-      speedChanged =
-          drawNumericInput(901, cx + 270.0f, cy - 5.0f, 62.0f, 25.0f,
-                           speed, 10.0f, 180.0f, 0, "/s", mx, my,
-                           clickEvent, alpha) || speedChanged;
-      if (speedChanged)
-        Config::setChromaSpeed(speed);
-      cy += 34.0f;
+
+    if (s_colorTarget == 0) {
+      std::uint32_t accentColor = Config::getThemeColor();
+      bool rainbow = Config::isChromaEnabled();
+      const bool colorChanged =
+          drawColorPicker(9000, cx, cy, pickerW, accentColor, mx, my, lClick,
+                          clickEvent, alpha, &rainbow);
+      if (colorChanged) {
+        Config::setThemeColor(accentColor);
+        s_accentInit = false;
+      }
+      if (rainbow != Config::isChromaEnabled())
+        Config::setChromaEnabled(rainbow);
+      cy += colorPickerHeight(true) + 12.0f;
+      if (rainbow) {
+        g_guiFont.drawString(cx, textY(cy - 5.0f, 25.0f, 0.4f), "Rainbow speed",
+                             applyAlpha(0xFFA0A0A5, alpha), 0.4f);
+        float speed = Config::getChromaSpeed();
+        bool speedChanged = drawSlider(901, cx + 110.0f, cy, 150.0f, 14.0f,
+                                       speed, 10.0f, 180.0f, mx, my, lClick,
+                                       alpha);
+        speedChanged =
+            drawNumericInput(901, cx + 270.0f, cy - 5.0f, 62.0f, 25.0f,
+                             speed, 10.0f, 180.0f, 0, "/s", mx, my,
+                             clickEvent, alpha) || speedChanged;
+        if (speedChanged)
+          Config::setChromaSpeed(speed);
+        cy += 34.0f;
+      }
+    } else {
+      const DWORD custom = Config::getClickGuiBgColor();
+      std::uint32_t bgColor = custom ? (std::uint32_t)(custom | 0xFF000000)
+                                     : 0xFF8A5BE8u;
+      if (drawColorPicker(9050, cx, cy, pickerW, bgColor, mx, my, lClick,
+                          clickEvent, alpha))
+        Config::setClickGuiBgColor((DWORD)(bgColor | 0xFF000000));
+      cy += colorPickerHeight(false) + 8.0f;
+
+      const char *hint = !Config::isClickGuiBgGlow()
+          ? "Background Glow is off (Settings) - turn it on to see this colour."
+          : (custom == 0 ? "Default palette (purple / blue / pink). Pick a colour to tint it."
+                         : "Every glow layer is a shade of this colour.");
+      g_guiFont.drawString(cx, textY(cy, 18.0f, 0.36f), hint,
+                           applyAlpha(0xFF6E6E78, alpha), 0.36f);
+      cy += 26.0f;
     }
   }
-
 
   cy += 14.0f;
   drawSectionLabel(cx, cy, "Stat Color Ranges", alpha);
@@ -94,7 +137,7 @@ void renderColors(TabCtx &ctx) {
     glEnable(GL_TEXTURE_2D);
     float tw = g_guiFont.getStringWidth(sName) * (0.38f / 0.5f);
     float tx = btnX + (btnW - tw) * 0.5f;
-    float ty = cy + (btnH - 9.0f) * 0.5f;
+    float ty = textY(cy, btnH, 0.38f);
     g_guiFont.drawString(tx, ty, sName,
                          applyAlpha(sel ? 0xFFFFFFFF : (hov ? 0xFFEEEEEE : 0xFF8A8A92), alpha),
                          0.38f);
@@ -179,18 +222,18 @@ void renderColors(TabCtx &ctx) {
     glEnable(GL_TEXTURE_2D);
 
     float rtx = badgeX + (badgeW - rangeStrW) * 0.5f;
-    float rty = badgeY + (badgeH - 9.0f) * 0.5f;
+    float rty = textY(badgeY, badgeH, 0.38f);
     g_guiFont.drawString(rtx, rty, rangeBuf, applyAlpha(0xFFFFFFFF, alpha), 0.38f);
 
     char hexBuf[16];
     snprintf(hexBuf, sizeof(hexBuf), "#%06X", r.color & 0xFFFFFF);
     float hexX = badgeX + badgeW + 18.0f;
-    float hexY = rowY + (rowH - 9.0f) * 0.5f;
+    float hexY = textY(rowY, rowH, 0.36f);
     g_guiFont.drawString(hexX, hexY, hexBuf, applyAlpha(0xFFA5A5B0, alpha), 0.36f);
 
     const char *mcName = StatColors::rgbToMcColor(r.color);
     float mcX = hexX + 75.0f;
-    float mcY = rowY + (rowH - 9.0f) * 0.5f;
+    float mcY = textY(rowY, rowH, 0.35f);
     glDisable(GL_TEXTURE_2D);
     RenderUtils::drawCircle(mcX + 4.0f, rowY + rowH * 0.5f, 3.5f, r.color, alpha);
     glEnable(GL_TEXTURE_2D);
@@ -209,7 +252,7 @@ void renderColors(TabCtx &ctx) {
     RenderUtils::drawRoundedOutline(delX, delY, delW, delH, 5.0f, 1.0f, delBorder, alpha);
     glEnable(GL_TEXTURE_2D);
     float dw = g_guiFont.getStringWidth("X") * (0.36f / 0.5f);
-    g_guiFont.drawString(delX + (delW - dw) * 0.5f, delY + (delH - 9.0f) * 0.5f, "X",
+    g_guiFont.drawString(delX + (delW - dw) * 0.5f, textY(delY, delH, 0.36f), "X",
                          applyAlpha(hDel ? 0xFFFF2222 : 0xFFFF5555, alpha), 0.36f);
 
     if (clickEvent && hDel) {
@@ -237,7 +280,7 @@ void renderColors(TabCtx &ctx) {
     drawThemeButton(editX, editY, editW, editH, hEdit, isEditingThis, alpha);
     glEnable(GL_TEXTURE_2D);
     float ew = g_guiFont.getStringWidth("Edit") * (0.36f / 0.5f);
-    g_guiFont.drawString(editX + (editW - ew) * 0.5f, editY + (editH - 9.0f) * 0.5f, "Edit",
+    g_guiFont.drawString(editX + (editW - ew) * 0.5f, textY(editY, editH, 0.36f), "Edit",
                          applyAlpha(isEditingThis ? 0xFFFFFFFF : (hEdit ? 0xFFFFFFFF : 0xFFCCCCCC), alpha),
                          0.36f);
 
@@ -282,7 +325,7 @@ void renderColors(TabCtx &ctx) {
 
   const char *addLabel = isAddingNew ? "- Close Picker" : "+ Add Range";
   float alw = g_guiFont.getStringWidth(addLabel) * (0.40f / 0.5f);
-  g_guiFont.drawString(cx + (addBtnW - alw) * 0.5f, cy + (actBtnH - 9.0f) * 0.5f, addLabel,
+  g_guiFont.drawString(cx + (addBtnW - alw) * 0.5f, textY(cy, actBtnH, 0.40f), addLabel,
                        applyAlpha(0xFFFFFFFF, alpha), 0.40f);
 
   if (clickEvent && hAdd) {
@@ -332,7 +375,7 @@ void renderColors(TabCtx &ctx) {
   glEnable(GL_TEXTURE_2D);
 
   float rw = g_guiFont.getStringWidth("Reset Defaults") * (0.40f / 0.5f);
-  g_guiFont.drawString(rstX + (rstBtnW - rw) * 0.5f, cy + (actBtnH - 9.0f) * 0.5f, "Reset Defaults",
+  g_guiFont.drawString(rstX + (rstBtnW - rw) * 0.5f, textY(cy, actBtnH, 0.40f), "Reset Defaults",
                        applyAlpha(hRst ? 0xFFFF8888 : 0xFFCCCCCC, alpha), 0.40f);
 
   if (clickEvent && hRst) {

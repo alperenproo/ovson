@@ -1,4 +1,5 @@
 #include "StatsAPI_Bridge.h"
+#include "PluginLoader.h"
 #include "../Logic/StatsTracker.h"
 #include "../Logic/Bedwars/BedwarsRuntime.h"
 #include "../Services/Hypixel.h"
@@ -112,10 +113,9 @@ namespace StatsAPIBridge {
     };
 
     void registerNatives(JNIEnv* env, jclass cls) {
-        env->RegisterNatives(cls, methods, sizeof(methods)/sizeof(methods[0]));
+        PluginLoader::registerNativesSafe(env, cls, methods, (int)(sizeof(methods)/sizeof(methods[0])), "StatsAPI");
     }
     
-    // --- AnticheatAPI ---
     jboolean JNICALL isPlayerFlagged(JNIEnv* env, jclass clazz, jstring jname) {
         return Anticheat::isPlayerFlagged(jstringToString(env, jname)) ? JNI_TRUE : JNI_FALSE;
     }
@@ -130,6 +130,6 @@ namespace StatsAPIBridge {
     };
 
     void registerAnticheatNatives(JNIEnv* env, jclass cls) {
-        env->RegisterNatives(cls, acMethods, sizeof(acMethods)/sizeof(acMethods[0]));
+        PluginLoader::registerNativesSafe(env, cls, acMethods, (int)(sizeof(acMethods)/sizeof(acMethods[0])), "AnticheatAPI");
     }
 }

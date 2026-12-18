@@ -1,4 +1,5 @@
 #include "ChatAPI_Bridge.h"
+#include "../Plugins/PluginLoader.h"
 #include "../Java.h"
 #include "ChatSDK.h"
 #include <string>
@@ -31,6 +32,18 @@ JNIEXPORT void JNICALL Java_net_ovson_api_chat_ChatAPI_showPrefixedMessage
 {
     std::string msg = JStringToStdString(env, message);
     ChatSDK::showPrefixed(msg);
+}
+
+JNIEXPORT void JNICALL Java_net_ovson_api_chat_ChatAPI_setPrefix0
+  (JNIEnv *env, jclass cls, jstring prefix)
+{
+    ChatSDK::setPrefix(JStringToStdString(env, prefix));
+}
+
+JNIEXPORT jstring JNICALL Java_net_ovson_api_chat_ChatAPI_getPrefix
+  (JNIEnv *env, jclass cls)
+{
+    return Lunar::createSafeJString(env, ChatSDK::formatPrefix());
 }
 
 JNIEXPORT void JNICALL Java_net_ovson_api_chat_ChatAPI_showJsonMessage
@@ -131,6 +144,8 @@ namespace ChatAPIBridge {
             {(char*)"sendChatMessage", (char*)"(Ljava/lang/String;)V", (void*)&Java_net_ovson_api_chat_ChatAPI_sendChatMessage},
             {(char*)"showClientMessage", (char*)"(Ljava/lang/String;)V", (void*)&Java_net_ovson_api_chat_ChatAPI_showClientMessage},
             {(char*)"showPrefixedMessage", (char*)"(Ljava/lang/String;)V", (void*)&Java_net_ovson_api_chat_ChatAPI_showPrefixedMessage},
+            {(char*)"setPrefix0", (char*)"(Ljava/lang/String;)V", (void*)&Java_net_ovson_api_chat_ChatAPI_setPrefix0},
+            {(char*)"getPrefix", (char*)"()Ljava/lang/String;", (void*)&Java_net_ovson_api_chat_ChatAPI_getPrefix},
             {(char*)"showJsonMessage", (char*)"(Ljava/lang/String;Ljava/lang/String;)V", (void*)&Java_net_ovson_api_chat_ChatAPI_showJsonMessage},
             {(char*)"showActionBar", (char*)"(Ljava/lang/String;)V", (void*)&Java_net_ovson_api_chat_ChatAPI_showActionBar},
             {(char*)"showTitle", (char*)"(Ljava/lang/String;Ljava/lang/String;III)V", (void*)&Java_net_ovson_api_chat_ChatAPI_showTitle},
@@ -141,7 +156,7 @@ namespace ChatAPIBridge {
             {(char*)"getNewMessages", (char*)"()Ljava/util/List;", (void*)&Java_net_ovson_api_chat_ChatAPI_getNewMessages}
         };
 
-        jint res = env->RegisterNatives(cls, methods, sizeof(methods) / sizeof(methods[0]));
+        jint res = PluginLoader::registerNativesSafe(env, cls, methods, (int)(sizeof(methods) / sizeof(methods[0])), "ChatAPI") == (int)(sizeof(methods) / sizeof(methods[0])) ? JNI_OK : JNI_ERR;
         if (res != JNI_OK || env->ExceptionCheck()) {
             env->ExceptionDescribe();
             env->ExceptionClear();

@@ -11,6 +11,15 @@ HMODULE getModuleHandle();
 std::string getDataDirectory();
 void update();
 bool save();
+std::string exportConfigText();
+std::string exportConfigToFile();
+bool importConfigText(const std::string &json, std::string *error = nullptr);
+bool importConfigFromFile(const std::string &path, std::string *error = nullptr);
+std::string getProfilesDirectory();
+std::vector<std::string> listProfiles();
+bool saveProfile(const std::string &name);
+bool loadProfile(const std::string &name, std::string *error = nullptr);
+bool deleteProfile(const std::string &name);
 bool saveNow();
 const std::string &getApiKey();
 void setApiKey(const std::string &key);
@@ -22,7 +31,6 @@ void setKeylessModeEnabled(bool enabled);
 const std::string &getOverlayMode();
 void setOverlayMode(const std::string &mode);
 
-// AutoGG settings
 bool isAutoGGEnabled();
 void setAutoGGEnabled(bool enabled);
 const std::string &getAutoGGMessage();
@@ -45,6 +53,11 @@ DWORD getBetterTabBgColor();
 void setBetterTabBgColor(DWORD color);
 float getBetterTabBgAlpha();
 void setBetterTabBgAlpha(float alpha);
+// the line above the BetterTab table: shown or not, and its text
+bool isBetterTabTitleEnabled();
+void setBetterTabTitleEnabled(bool enabled);
+const std::string &getBetterTabTitle();
+void setBetterTabTitle(const std::string &title);
 
 bool isPreGameChatStatsEnabled();
 void setPreGameChatStatsEnabled(bool enabled);
@@ -80,10 +93,6 @@ void setTabSortDescending(bool desc);
 bool isDebugging();
 void setDebugging(bool enabled);
 
-// bed defense settings
-bool isBedDefenseEnabled();
-void setBedDefenseEnabled(bool enabled);
-
 bool isNickedBypass();
 void setNickedBypass(bool enabled);
 
@@ -117,11 +126,8 @@ float getMediaOverlayY();
 void setMediaOverlayY(float y);
 float getMediaOverlayScale();
 void setMediaOverlayScale(float scale);
-// 0 = wide landscape card, 1 = compact portrait card.
 int getMediaOverlayLayout();
 void setMediaOverlayLayout(int layout);
-// Card appearance. Colours are stored as 0xRRGGBB; opacity is separate so the
-// background can be tinted and faded independently.
 unsigned long getMediaOverlayBgColor();
 void setMediaOverlayBgColor(unsigned long rgb);
 unsigned long getMediaOverlayAccentColor();
@@ -134,6 +140,8 @@ float getMediaOverlayCorner();
 void setMediaOverlayCorner(float radius);
 bool isMediaOverlayArtEnabled();
 void setMediaOverlayArtEnabled(bool enabled);
+bool isMediaOverlayAlbumColors();   // tint from the album art
+void setMediaOverlayAlbumColors(bool enabled);
 
 bool isMuteOwnStepsEnabled();
 void setMuteOwnStepsEnabled(bool enabled);
@@ -141,6 +149,8 @@ bool isBowDistanceEnabled();
 void setBowDistanceEnabled(bool enabled);
 bool isPreventBowDropEnabled();
 void setPreventBowDropEnabled(bool enabled);
+bool isSteadyShopClicksEnabled();
+void setSteadyShopClicksEnabled(bool enabled);
 
 int getNickScoreThreshold();
 void setNickScoreThreshold(int threshold);
@@ -195,6 +205,7 @@ void setCommandsEnabled(bool enabled);
 // theme customization
 DWORD getThemeColor();
 void setThemeColor(DWORD color);
+void setThemeColorLive(DWORD color); // no disk write (chroma)
 
 bool isChromaEnabled();
 void setChromaEnabled(bool enabled);
@@ -202,16 +213,25 @@ void setChromaEnabled(bool enabled);
 float getChromaSpeed();
 void setChromaSpeed(float speed);
 
-// motion blur (gonna make this work one day)
+// motion blur (gonna make this work one day) (DID ITTTTT)
 bool isMotionBlurEnabled();
 void setMotionBlurEnabled(bool enabled);
 float getMotionBlurAmount();
 void setMotionBlurAmount(float amount);
+int getMotionBlurMode();          // 0 camera, 1 trail, 2 both
+void setMotionBlurMode(int mode);
+int getMotionBlurQuality();       // 0 low, 1 medium, 2 high
+void setMotionBlurQuality(int quality);
+int getMotionBlurTrailBlend();    // phosphor: 0 smooth, 1 bright, 2 soft
+void setMotionBlurTrailBlend(int blend);
+// the held item: kept sharp, or its own trail strength (0..1)
+bool isMotionBlurKeepHandSharp();
+void setMotionBlurKeepHandSharp(bool keep);
+float getMotionBlurHandAmount();
+void setMotionBlurHandAmount(float amount);
 
 bool isNameTagsEnabled();
 void setNameTagsEnabled(bool enabled);
-float getNameTagHeight();
-void setNameTagHeight(float h);
 
 std::vector<std::pair<std::string, bool>> getNameTagStats();
 void setNameTagStats(const std::vector<std::pair<std::string, bool>> &stats);
@@ -231,7 +251,6 @@ void setMuteSelfTagAlertsEnabled(bool enabled);
 bool isMuteTeamTagAlertsEnabled();
 void setMuteTeamTagAlertsEnabled(bool enabled);
 
-// ClickGUI visual theme: "LiquidGlass" (default) | "Minimal".
 const std::string &getClickGuiTheme();
 void setClickGuiTheme(const std::string &theme);
 const std::string &getClickGuiLayout();
@@ -293,6 +312,26 @@ bool isOvShowBlr();
 void setOvShowBlr(bool show);
 bool isOvShowPing();
 void setOvShowPing(bool show);
+// stats overlay: persisted on/off + appearance
+bool isOvEnabled();
+void setOvEnabled(bool enabled);
+float getOvOpacity();          // 0.2 - 1.0 background opacity
+void setOvOpacity(float v);
+float getOvScale();            // 0.7 - 1.5 UI scale
+void setOvScale(float v);
+bool isOvCompact();            // tighter rows
+const std::string &getUiFont();
+void setUiFont(const std::string &family);
+float getClickGuiScale();      // 0.8 - 1.5 ClickGUI interface scale
+void setClickGuiScale(float v);
+bool isClickGuiBgGlow();       // purple backdrop behind the ClickGUI panel
+void setClickGuiBgGlow(bool b);
+DWORD getClickGuiBgColor();    // 0 = default purple/blue/pink palette
+void setClickGuiBgColor(DWORD color);
+void setOvCompact(bool b);
+float getOvPosX();
+float getOvPosY();
+void setOvPos(float fx, float fy);
 bool isOvShowTags();
 void setOvShowTags(bool show);
 
@@ -375,11 +414,9 @@ void setPingDisplayMode(int mode);
 enum class DebugCategory {
   General,
   GameDetection,
-  BedDetection,
   Urchin,
   Seraph,
-  GUI,
-  BedDefense
+  GUI
 };
 
 bool isDebugEnabled(DebugCategory cat);
@@ -391,7 +428,6 @@ void setDiscordRpcEnabled(bool enabled);
 const std::string &getDiscordAppId();
 void setDiscordAppId(const std::string &id);
 
-// T info
 bool isTechEnabled();
 void setTechEnabled(bool enabled);
 float getTechX();
@@ -425,8 +461,24 @@ bool isAnticheatCheckSelfEnabled();
 void setAnticheatCheckSelfEnabled(bool e);
 int getAnticheatVl();
 void setAnticheatVl(int vl);
+int getAnticheatCheckVl(const char *check);
 int getAnticheatCooldownSec();
 void setAnticheatCooldownSec(int sec);
+
+bool isFpsBoostEnabled();
+void setFpsBoostEnabled(bool enabled);
+bool isFpsBoostEntityCull();
+void setFpsBoostEntityCull(bool enabled);
+float getFpsBoostEntityDistance();
+void setFpsBoostEntityDistance(float blocks);
+bool isFpsBoostTileCull();
+void setFpsBoostTileCull(bool enabled);
+float getFpsBoostTileDistance();
+void setFpsBoostTileDistance(float blocks);
+bool isFpsBoostOcclusion();
+void setFpsBoostOcclusion(bool enabled);
+bool isFpsBoostOcclusionPlayers();
+void setFpsBoostOcclusionPlayers(bool enabled);
 
 // IRC
 bool isIrcEnabled();
@@ -439,8 +491,6 @@ bool isIrcAppearOffline();
 void setIrcAppearOffline(bool offline);
 const std::string &getIrcServerUrl();
 void setIrcServerUrl(const std::string &url);
-const std::string &getIrcSecretKey();
-void setIrcSecretKey(const std::string &secret);
 const std::string &getIrcRanksUrl();
 void setIrcRanksUrl(const std::string &url);
 } // namespace Config

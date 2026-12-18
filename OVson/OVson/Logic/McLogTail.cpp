@@ -1,10 +1,12 @@
 #define WIN32_LEAN_AND_MEAN
 #include "StatsTracker.internal.h"
+#include "../Utils/ThreadTracker.h"
 #include "../Chat/ChatSDK.h"
 #include "../Chat/Commands.h"
 #include "../Config/Config.h"
 #include "../Chat/ChatHook.h"
 #include "../Logic/AutoGG.h"
+#include "../Logic/SessionTracker.h"
 #include "../Utils/Logger.h"
 #include "../Utils/NumberDenicker.h"
 #include <Windows.h>
@@ -41,8 +43,49 @@ std::string getAppDataDir() {
   return out;
 }
 
+static std::vector<std::string> oneClientLogDirs() {
+  std::string cmd = GetCommandLineA() ? GetCommandLineA() : "";
+  std::string lower = cmd;
+  for (auto &c : lower) c = (char)tolower((unsigned char)c);
+  if (lower.find("polyfrost\\oneclient") == std::string::npos) return {};
+
+  std::vector<std::string> dirs;
+  size_t ef = lower.find("-xx:errorfile=");
+  if (ef != std::string::npos) {
+    size_t start = ef + 14;
+    if (start < cmd.size() && cmd[start] == '"') ++start;
+    size_t cr = lower.find("\\crash-reports\\", start);
+    if (cr != std::string::npos) dirs.push_back(cmd.substr(start, cr - start) + "\\logs");
+  }
+  size_t p = cmd.find("--gameDir");
+  if (p != std::string::npos) {
+    p += 9;
+    while (p < cmd.size() && cmd[p] == ' ') ++p;
+    std::string dir;
+    if (p < cmd.size() && cmd[p] == '"') {
+      size_t e = cmd.find('"', p + 1);
+      if (e != std::string::npos) dir = cmd.substr(p + 1, e - p - 1);
+    } else {
+      size_t e = cmd.find(' ', p);
+      dir = cmd.substr(p, e == std::string::npos ? std::string::npos : e - p);
+    }
+    if (!dir.empty()) dirs.push_back(dir + "\\logs");
+  }
+  return dirs;
+}
+
 std::vector<std::string> getLogDirectoryCandidates() {
   std::vector<std::string> candidates;
+
+  static const std::vector<std::string> oneClientLogs = oneClientLogDirs();
+  if (!oneClientLogs.empty()) {
+    for (const auto &d : oneClientLogs) {
+      DWORD attr = GetFileAttributesA(d.c_str());
+      if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY))
+        candidates.push_back(d);
+    }
+    if (!candidates.empty()) return candidates;
+  }
 
   std::string customLunar = Config::getLunarLogPath();
   if (!customLunar.empty()) {
@@ -123,8 +166,9 @@ std::string findNewestLogFile(const std::string &dir) {
 bool ensureLogOpen() {
   ULONGLONG now = GetTickCount64();
   static ULONGLONG lastScan = 0;
-  if (g_logHandle != INVALID_HANDLE_VALUE && (now - lastScan < 3000)) {
-    return true;
+  const bool open = g_logHandle != INVALID_HANDLE_VALUE;
+  if (lastScan != 0 && now - lastScan < (open ? 30000ULL : 10000ULL)) {
+    return open;
   }
   lastScan = now;
 
@@ -231,6 +275,13 @@ void parsePlayersFromOnlineLine(const std::string &joined) {
     {
       std::lock_guard<std::recursive_mutex> lock(g_statsMutex);
       g_onlinePlayers = names;
+      if (g_inPreGameLobby) {
+        for (const auto &n : names)
+          if (std::find(g_manualPushedPlayers.begin(),
+                        g_manualPushedPlayers.end(),
+                        n) == g_manualPushedPlayers.end())
+            g_manualPushedPlayers.push_back(n);
+      }
     }
   }
 }
@@ -252,7 +303,7 @@ static bool isIgnoredChatLine(const std::string &cleanChat) {
   }
 
   if (trimmed.empty()) return true;
-  if (trimmed.find("[OVson]") != std::string::npos) return true;
+  if (ChatSDK::isOwnMessage(trimmed)) return true;
 
   if (trimmed.rfind("Party", 0) == 0 || trimmed.rfind("[Party]", 0) == 0) return true;
 
@@ -295,7 +346,7 @@ void processRawChatLine(const std::string &chat, const std::string &rawLogLine) 
         if (Config::isDebugging()) {
           static ULONGLONG lastParseCheck = 0;
           if (nowDbg - lastParseCheck > 100) {
-            bool isOVson = (cleanChat.find("[OVson]") != std::string::npos);
+            bool isOVson = ChatSDK::isOwnMessage(cleanChat);
             bool isTo = (cleanChat.find("To ") == 0);
             bool isFrom = (cleanChat.find("From ") == 0);
             if (isOVson || isTo || isFrom) {
@@ -407,7 +458,7 @@ void processRawChatLine(const std::string &chat, const std::string &rawLogLine) 
                   if (g_activeFetches.find(queryName) == g_activeFetches.end()) {
                     g_activeFetches.insert(queryName);
 
-                    std::thread(fetchWorker, queryName, "").detach();
+                    ThreadTracker::spawn("McLogTail.cpp:425", [=]() { fetchWorker(queryName, ""); });
                   }
                 }
               } else {
@@ -526,6 +577,7 @@ void processRawChatLine(const std::string &chat, const std::string &rawLogLine) 
     detectFinalKillsFromLine(chat);
     detectBedDestructionFromLine(chat);
     Logic::AutoGG::handleChat(chat);
+    Logic::SessionTracker::handleChat(chat);
 
     if (chat.find("ONLINE:") != std::string::npos) {
       std::string compLine = rawLogLine.empty() ? chat : rawLogLine;
@@ -541,6 +593,7 @@ void processRawChatLine(const std::string &chat, const std::string &rawLogLine) 
 }
 
 void tailLogOnce() {
+  Logic::SessionTracker::tick();
   {
     std::vector<std::string> pendingChats;
     {

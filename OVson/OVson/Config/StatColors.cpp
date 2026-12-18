@@ -1,7 +1,9 @@
 #include "StatColors.h"
+#include "../Utils/Json.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <sstream>
 
 namespace StatColors {
@@ -368,91 +370,46 @@ std::string serializeToJson() {
   return result;
 }
 
-static bool parseNextNumber(const std::string &s, size_t &pos, double &out) {
-  while (pos < s.size() && (s[pos] == ' ' || s[pos] == ':' || s[pos] == ','))
-    pos++;
-  size_t start = pos;
-  bool hasDot = false;
-  bool hasSign = false;
-  if (pos < s.size() && s[pos] == '-') {
-    pos++;
-    hasSign = true;
-  }
-  while (pos < s.size() &&
-         ((s[pos] >= '0' && s[pos] <= '9') || s[pos] == '.')) {
-    if (s[pos] == '.')
-      hasDot = true;
-    pos++;
-  }
-  if (pos == start || (hasSign && pos == start + 1))
-    return false;
-  out = atof(s.substr(start, pos - start).c_str());
-  return true;
-}
-
 void deserializeFromJson(const std::string &json) {
   if (json.empty())
     return;
 
-  size_t configIdx = 0;
-  size_t pos = 0;
+  const auto doc = Json::parse(json);
+  if (!doc)
+    return;
 
-  while (pos < json.size() && configIdx < g_configs.size()) {
-    size_t rangesKey = json.find("\"ranges\"", pos);
-    if (rangesKey == std::string::npos)
-      break;
-
-    size_t arrStart = json.find('[', rangesKey);
-    if (arrStart == std::string::npos)
-      break;
-    size_t arrEnd = json.find(']', arrStart);
-    if (arrEnd == std::string::npos)
-      break;
-
-    std::string rangesStr = json.substr(arrStart, arrEnd - arrStart + 1);
-
-    g_configs[configIdx].ranges.clear();
-
-    size_t rp = 0;
-    while (rp < rangesStr.size()) {
-      size_t objStart = rangesStr.find('{', rp);
-      if (objStart == std::string::npos)
-        break;
-      size_t objEnd = rangesStr.find('}', objStart);
-      if (objEnd == std::string::npos)
-        break;
-
-      std::string obj = rangesStr.substr(objStart, objEnd - objStart + 1);
-
-      ColorRange range = {0, DBL_MAX, 0xFFFFFFFF};
-
-      size_t minP = obj.find("\"min\"");
-      if (minP != std::string::npos) {
-        size_t p = minP + 5;
-        parseNextNumber(obj, p, range.minVal);
+  std::vector<const Json::Value *> rangeArrays;
+  std::function<void(const Json::Value &)> collect = [&](const Json::Value &v) {
+    if (v.is_object()) {
+      for (auto it = v.begin(); it != v.end(); ++it) {
+        if (it.key() == "ranges" && it->is_array())
+          rangeArrays.push_back(&*it);
+        else
+          collect(*it);
       }
-      size_t maxP = obj.find("\"max\"");
-      if (maxP != std::string::npos) {
-        size_t p = maxP + 5;
-        double maxV;
-        if (parseNextNumber(obj, p, maxV)) {
-          range.maxVal = (maxV < 0) ? DBL_MAX : maxV;
-        }
-      }
-      size_t colP = obj.find("\"color\"");
-      if (colP != std::string::npos) {
-        size_t p = colP + 7;
-        double colV;
-        if (parseNextNumber(obj, p, colV))
-          range.color = (uint32_t)colV;
-      }
-
-      g_configs[configIdx].ranges.push_back(range);
-      rp = objEnd + 1;
+    } else if (v.is_array()) {
+      for (const Json::Value &e : v)
+        collect(e);
     }
+  };
+  collect(*doc);
 
-    pos = arrEnd + 1;
-    configIdx++;
+  for (size_t configIdx = 0; configIdx < rangeArrays.size() && configIdx < g_configs.size();
+       ++configIdx) {
+    g_configs[configIdx].ranges.clear();
+    for (const Json::Value &obj : *rangeArrays[configIdx]) {
+      if (!obj.is_object())
+        continue;
+      ColorRange range = {0, DBL_MAX, 0xFFFFFFFF};
+      Json::getDouble(&obj, "min", range.minVal);
+      double maxV;
+      if (Json::getDouble(&obj, "max", maxV))
+        range.maxVal = (maxV < 0) ? DBL_MAX : maxV;  // -1 = no upper bound
+      double colV;
+      if (Json::getDouble(&obj, "color", colV))
+        range.color = (uint32_t)colV;
+      g_configs[configIdx].ranges.push_back(range);
+    }
   }
 }
 

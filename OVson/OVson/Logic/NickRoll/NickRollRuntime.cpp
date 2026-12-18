@@ -7,6 +7,7 @@
 #include "NickScore.h"
 
 #include "../../Config/Config.h"
+#include "../../ClickGUI/ClickGUI.h"
 #include "../../Java.h"
 #include "../../Chat/ChatSDK.h"
 #include "../BlockHitSound.h"
@@ -411,7 +412,7 @@ void tick() {
     const int key = Config::getNickRollToggleKey();
     const bool down =
         key > 0 && gameHasFocus() && (GetAsyncKeyState(key) & 0x8000) != 0;
-    if (down && !wasDown) {
+    if (down && !wasDown && !Render::ClickGUI::isTextFocused()) {
       const bool next = !Config::isNickRollEnabled();
       Config::setNickRollEnabled(next);
       Render::NotificationManager::getInstance()->add(

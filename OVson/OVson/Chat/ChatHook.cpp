@@ -1,4 +1,6 @@
 #include "ChatHook.h"
+#include "../Utils/ThreadTracker.h"
+#include "../Utils/Json.h"
 #include "Commands.h"
 #include "../Utils/Logger.h"
 #include "../Java.h"
@@ -131,6 +133,15 @@ static std::string extractNameFromChat(const std::string& unformatted) {
     }
     
     if (endName > startName && (endName - startName) <= 16) {
+        std::string before = clean.substr(0, startName);
+        size_t i = 0;
+        while (i < before.size()) {
+            if (before[i] == ' ') { ++i; continue; }
+            if (before[i] != '[') return "";
+            size_t close = before.find(']', i);
+            if (close == std::string::npos) return "";
+            i = close + 1;
+        }
         std::string name = clean.substr(startName, endName - startName);
         if (name == "From" || name == "To" || name == "Party" || name == "Guild") return "";
         return name;
@@ -140,19 +151,7 @@ static std::string extractNameFromChat(const std::string& unformatted) {
 
 
 static std::string escapeJsonChat(const std::string &str) {
-    std::string result;
-    for (char c : str) {
-        if (c == '"') result += "\\\"";
-        else if (c == '\\') result += "\\\\";
-        else if (c == '/') result += "\\/";
-        else if (c == '\b') result += "\\b";
-        else if (c == '\f') result += "\\f";
-        else if (c == '\n') result += "\\n";
-        else if (c == '\r') result += "\\r";
-        else if (c == '\t') result += "\\t";
-        else result += c;
-    }
-    return result;
+  return Json::escape(str);
 }
 
 static std::string getAbbrChat(const std::string &raw) {
@@ -200,6 +199,16 @@ static bool hasStarInChat(const std::string& unformatted, const std::string& raw
     size_t colonPos = clean.find(": ");
     if (colonPos != std::string::npos) {
         std::string prefix = clean.substr(0, colonPos);
+        for (size_t i = 0; i < prefix.size();) {
+            if (!isdigit((unsigned char)prefix[i])) { ++i; continue; }
+            size_t end = i;
+            while (end < prefix.size() && isdigit((unsigned char)prefix[end])) ++end;
+            const unsigned char before = i > 0 ? (unsigned char)prefix[i - 1] : ' ';
+            const bool standsAlone = !(isalnum(before) || before == '_' || before == '.');
+            if (standsAlone && end < prefix.size() && (unsigned char)prefix[end] >= 0x80)
+                return true;
+            i = end;
+        }
         size_t openBracket = 0;
         while ((openBracket = prefix.find('[', openBracket)) != std::string::npos) {
             size_t closeBracket = prefix.find(']', openBracket);
@@ -485,7 +494,7 @@ static void JNICALL onMethodEntry(jvmtiEnv *jvmti_env, JNIEnv *jni_env, jthread 
 								}
 							}
 
-							jclass serializerCls = jni_env->FindClass("net/minecraft/util/IChatComponent$Serializer");
+							jclass serializerCls = (Remap::active() ? nullptr : jni_env->FindClass("net/minecraft/util/IChatComponent$Serializer"));
 							if (serializerCls) {
 								jmethodID toJson = lc->GetStaticMethodID(serializerCls, "componentToJson", "(Lnet/minecraft/util/IChatComponent;)Ljava/lang/String;", "func_150699_a", "a", "(Leu;)Ljava/lang/String;");
 								if (toJson) {
@@ -507,7 +516,7 @@ static void JNICALL onMethodEntry(jvmtiEnv *jvmti_env, JNIEnv *jni_env, jthread 
 												Logger::info("[ChatHook] Stats NOT in cache for %s. Delaying chat message...", playerName.c_str());
 												OVson::requestStatsForVisiblePlayer(playerName, "");
 												std::string fmtOpt = Config::getChatStatsFormat();
-												std::thread([playerName, rawJson, fmtOpt, unformatted]() {
+												ThreadTracker::spawn("ChatHook.cpp:499", [playerName, rawJson, fmtOpt, unformatted]() {
 													try {
 														ULONGLONG start = GetTickCount64();
 														bool tFound = false;
@@ -543,7 +552,7 @@ static void JNICALL onMethodEntry(jvmtiEnv *jvmti_env, JNIEnv *jni_env, jthread 
 															});
 														}
 													} catch (...) {}
-												}).detach();
+												});
 											}
 											jni_env->ReleaseStringUTFChars(jsonJStr, jsonChars);
 										}
@@ -611,12 +620,11 @@ void ChatHook::uninstall()
 bool ChatHook::onClientSendMessage(const std::string &message)
 {
   try {
-	// 1. Check for @prefix (OVson IRC Chat)
 	if (!message.empty() && message[0] == '@') {
 		if (Config::isIrcEnabled()) {
 			std::string ircText = message.substr(1);
 			IrcService::sendMessage(ircText);
-			return true; // Block sending to vanilla/server chat
+			return true;
 		}
 	}
 
@@ -696,7 +704,9 @@ std::string ChatHook::processIncomingChat(const std::string& unformatted, const 
 		return rawJson;
 	}
 
-	EventDispatcher::postChatReceivedEvent(unformatted);
+	if (EventDispatcher::postChatReceivedEvent(unformatted)) {
+		return "[CANCEL]";  // a plugin cancelled ChatReceivedEvent: hide it
+	}
 	OVson::Bedwars::Runtime::instance().onChatMessage(unformatted);
 
 	OVson::enqueueNativeChat(unformatted);
@@ -753,7 +763,7 @@ std::string ChatHook::processIncomingChat(const std::string& unformatted, const 
 		OVson::requestStatsForVisiblePlayer(playerName, "");
 		std::string fmtOpt = Config::getChatStatsFormat();
 		std::string styleOpt = Config::getChatStatsStyle();
-		std::thread([playerName, rawJson, fmtOpt, styleOpt, unformatted]() {
+		ThreadTracker::spawn("ChatHook.cpp:747", [playerName, rawJson, fmtOpt, styleOpt, unformatted]() {
 			try {
 				ULONGLONG start = GetTickCount64();
 				bool tFound = false;
@@ -798,7 +808,7 @@ std::string ChatHook::processIncomingChat(const std::string& unformatted, const 
 					});
 				}
 			} catch (...) {}
-		}).detach();
+		});
 
 		return "[CANCEL]";
 	}

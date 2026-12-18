@@ -1,288 +1,423 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include "FontRenderer.h"
+#include "../resource.h"
+#include "../Utils/Logger.h"
 #include <Windows.h>
 #include <gl/GL.h>
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+#include <unordered_map>
 #include <vector>
 
-FontRenderer::FontRenderer()
-    : m_initialized(false), m_texture(0), m_bitmapWidth(2048),
-      m_bitmapHeight(2048), m_bitmap(nullptr) {
-  memset(m_charWidths, 0, sizeof(m_charWidths));
+#ifndef GL_CLAMP_TO_EDGE
+#define GL_CLAMP_TO_EDGE 0x812F
+#endif
+
+namespace {
+
+constexpr int kFirst = 32;   // ' '
+constexpr int kLast = 126;   // '~'
+constexpr int kCount = kLast - kFirst + 1;
+constexpr int kRefPx = 256;
+
+struct FaceInfo {
+  const char *family;
+  const char *gdiFace;
+  int weight;
+  int resourceId;
+};
+
+const FaceInfo kFaces[] = {
+    {"Outfit", "Outfit Medium", FW_MEDIUM, IDR_FONT_OUTFIT},
+    {"Inter", "Inter Medium", FW_MEDIUM, IDR_FONT_INTER},
+    {"Geist", "Geist Medium", FW_MEDIUM, IDR_FONT_GEIST},
+    {"Manrope", "Manrope Medium", FW_MEDIUM, IDR_FONT_MANROPE},
+    {"Plus Jakarta Sans", "Plus Jakarta Sans Medium", FW_MEDIUM, IDR_FONT_JAKARTA},
+    {"Segoe UI", "Segoe UI", FW_SEMIBOLD, 0},
+};
+
+const FaceInfo &faceFor(const std::string &family) {
+  for (const auto &f : kFaces)
+    if (family == f.family) return f;
+  return kFaces[0];
 }
 
-FontRenderer::~FontRenderer() {
-  if (m_texture) {
-    glDeleteTextures(1, &m_texture);
-  }
-  if (m_bitmap) {
-    delete[] m_bitmap;
+struct Glyph {
+  float u0 = 0, v0 = 0, u1 = 0, v1 = 0;
+  int w = 0, h = 0;
+  int originX = 0;
+  int originY = 0;
+};
+
+struct Atlas {
+  int px = 0;
+  GLuint tex = 0;
+  float capPx = 0.0f;
+  Glyph glyphs[kCount];
+};
+
+struct Shared {
+  std::string family = "Outfit";
+  float pixelScale = 1.0f;
+  int generation = 1;
+  int builtGeneration = 0;
+  int atlasGeneration = 0;
+  bool fontsRegistered = false;
+  float adv32[kCount] = {};
+  std::unordered_map<uint32_t, float> kern32;
+  std::unordered_map<int, Atlas *> atlases;
+};
+
+Shared &S() {
+  static Shared s;
+  return s;
+}
+
+void registerEmbeddedFonts() {
+  Shared &s = S();
+  if (s.fontsRegistered) return;
+  s.fontsRegistered = true;
+  HMODULE mod = nullptr;
+  GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                         GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                     reinterpret_cast<LPCSTR>(&registerEmbeddedFonts), &mod);
+  if (!mod) return;
+  for (const auto &f : kFaces) {
+    if (!f.resourceId) continue;
+    HRSRC res = FindResourceA(mod, MAKEINTRESOURCEA(f.resourceId), MAKEINTRESOURCEA(10));
+    if (!res) continue;
+    HGLOBAL h = LoadResource(mod, res);
+    const DWORD size = SizeofResource(mod, res);
+    void *data = h ? LockResource(h) : nullptr;
+    if (!data || !size) continue;
+    DWORD installed = 0;
+    AddFontMemResourceEx(data, size, nullptr, &installed);
   }
 }
 
-bool FontRenderer::init(HDC hdc) {
-  if (m_initialized)
-    return true;
-  if (!hdc)
-    return false;
+HFONT createFont(const FaceInfo &f, int px) {
+  return CreateFontA(-px, 0, 0, 0, f.weight, FALSE, FALSE, FALSE, ANSI_CHARSET,
+                     OUT_TT_ONLY_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                     DEFAULT_PITCH | FF_SWISS, f.gdiFace);
+}
 
-  HDC memDC = CreateCompatibleDC(hdc);
-  if (!memDC)
-    return false;
-
-  BITMAPINFO bmi = {};
-  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-  bmi.bmiHeader.biWidth = m_bitmapWidth;
-  bmi.bmiHeader.biHeight = -m_bitmapHeight;
-  bmi.bmiHeader.biPlanes = 1;
-  bmi.bmiHeader.biBitCount = 32;
-  bmi.bmiHeader.biCompression = BI_RGB;
-
-  void *bits = nullptr;
-  HBITMAP hBitmap =
-      CreateDIBSection(memDC, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
-  if (!hBitmap) {
-    DeleteDC(memDC);
-    OutputDebugStringA("[OVson] FontRenderer: CreateDIBSection failed\n");
-    return false;
+void freeAtlases() {
+  Shared &s = S();
+  for (auto &kv : s.atlases) {
+    if (kv.second->tex) glDeleteTextures(1, &kv.second->tex);
+    delete kv.second;
   }
+  s.atlases.clear();
+}
 
-  HBITMAP hOldBitmap = (HBITMAP)SelectObject(memDC, hBitmap);
-
-  // font
-  HFONT hFont = CreateFontA(-32,                      // Height
-                            0,                        // Width
-                            0,                        // Escapement
-                            0,                        // Orientation
-                            FW_SEMIBOLD,              // Weight
-                            FALSE,                    // Italic
-                            FALSE,                    // Underline
-                            FALSE,                    // StrikeOut
-                            ANSI_CHARSET,             // CharSet
-                            OUT_TT_PRECIS,            // OutPrecision
-                            CLIP_DEFAULT_PRECIS,      // ClipPrecision
-                            ANTIALIASED_QUALITY,      // Quality
-                            FF_SWISS | DEFAULT_PITCH, // PitchAndFamily
-                            "Segoe UI"                // FaceName
-  );
-
-  if (!hFont) {
-    hFont = CreateFontA(-32, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0,
-                        ANTIALIASED_QUALITY, 0, "Arial");
-  }
-
-  if (!hFont) {
-    SelectObject(memDC, hOldBitmap);
-    DeleteObject(hBitmap);
-    DeleteDC(memDC);
-    return false;
-  }
-
-  HFONT hOldFont = (HFONT)SelectObject(memDC, hFont);
-
-  memset(bits, 0xFF, m_bitmapWidth * m_bitmapHeight * 4);
-
-  SetBkMode(memDC, OPAQUE);
-  SetBkColor(memDC, RGB(255, 255, 255));
-  SetTextColor(memDC, RGB(0, 0, 0));
-  SetTextAlign(memDC, TA_TOP | TA_LEFT);
-
-  const int charSize = 64;
-  const int charsPerRow = m_bitmapWidth / charSize;
-
-  for (int i = 32; i < 127; i++) {
-    char ch[2] = {(char)i, 0};
-
+void buildMetrics() {
+  Shared &s = S();
+  if (s.builtGeneration == s.generation) return;
+  registerEmbeddedFonts();
+  s.kern32.clear();
+  const FaceInfo &f = faceFor(s.family);
+  HDC dc = CreateCompatibleDC(nullptr);
+  HFONT font = createFont(f, kRefPx);
+  HGDIOBJ old = SelectObject(dc, font);
+  const float k = 32.0f / (float)kRefPx;
+  ABCFLOAT abc[kCount];
+  if (GetCharABCWidthsFloatA(dc, kFirst, kLast, abc)) {
+    for (int i = 0; i < kCount; ++i)
+      s.adv32[i] = (abc[i].abcfA + abc[i].abcfB + abc[i].abcfC) * k;
+  } else {
     SIZE sz;
-    GetTextExtentPoint32A(memDC, ch, 1, &sz);
-    m_charWidths[i] = sz.cx;
+    for (int i = 0; i < kCount; ++i) {
+      char c = (char)(kFirst + i);
+      GetTextExtentPoint32A(dc, &c, 1, &sz);
+      s.adv32[i] = sz.cx * k;
+    }
+  }
+  const DWORD pairs = GetKerningPairsW(dc, 0, nullptr);
+  if (pairs > 0) {
+    std::vector<KERNINGPAIR> kp(pairs);
+    GetKerningPairsW(dc, pairs, kp.data());
+    for (const auto &p : kp) {
+      if (p.wFirst < kFirst || p.wFirst > kLast || p.wSecond < kFirst ||
+          p.wSecond > kLast || p.iKernAmount == 0)
+        continue;
+      s.kern32[(uint32_t)p.wFirst << 8 | p.wSecond] = p.iKernAmount * k;
+    }
+  }
+  SelectObject(dc, old);
+  DeleteObject(font);
+  DeleteDC(dc);
+  s.builtGeneration = s.generation;
+}
 
-    int x = (((i - 32) % charsPerRow) * charSize) + 8;
-    int y = (((i - 32) / charsPerRow) * charSize) + 8;
+Atlas *atlasFor(int px) {
+  Shared &s = S();
+  buildMetrics();
+  if (s.atlasGeneration != s.generation) {
+    freeAtlases();
+    s.atlasGeneration = s.generation;
+  }
+  auto it = s.atlases.find(px);
+  if (it != s.atlases.end()) return it->second;
 
-    TextOutA(memDC, x, y, ch, 1);
+  Atlas *a = new Atlas();
+  a->px = px;
+  const FaceInfo &f = faceFor(s.family);
+  HDC dc = CreateCompatibleDC(nullptr);
+  HFONT font = createFont(f, px);
+  HGDIOBJ old = SelectObject(dc, font);
+
+  {
+    char got[64] = {0};
+    GetTextFaceA(dc, sizeof(got), got);
+    static int s_warned = 0;
+    if (_stricmp(got, f.gdiFace) != 0 && s_warned < 3) {
+      ++s_warned;
+      Logger::error("[FontRenderer] requested '%s' but GDI selected '%s'", f.gdiFace, got);
+    }
+  }
+  a->capPx = px * 0.70f;
+
+  const MAT2 identity = {{0, 1}, {0, 0}, {0, 0}, {0, 1}};
+  const int texW = px > 40 ? 1024 : 512;
+  int texH = px > 40 ? 1024 : 512;
+  std::vector<unsigned char> alpha((size_t)texW * texH, 0);
+  int penX = 1, penY = 1, rowH = 0;
+  std::vector<unsigned char> buf;
+
+  static unsigned char kCoverageLut[65];
+  static bool s_lutReady = false;
+  if (!s_lutReady) {
+    for (int v = 0; v <= 64; ++v)
+      kCoverageLut[v] = (unsigned char)std::lround(255.0 * std::pow(v / 64.0, 1.3));
+    s_lutReady = true;
   }
 
-  GdiFlush();
+  for (int i = 0; i < kCount; ++i) {
+    Glyph &g = a->glyphs[i];
+    GLYPHMETRICS gm;
+    const UINT ch = (UINT)(kFirst + i);
+    DWORD need = GetGlyphOutlineA(dc, ch, GGO_GRAY8_BITMAP, &gm, 0, nullptr, &identity);
+    if (need == GDI_ERROR || need == 0) continue;  // e.g. space
+    buf.assign(need, 0);
+    if (GetGlyphOutlineA(dc, ch, GGO_GRAY8_BITMAP, &gm, need, buf.data(), &identity) == GDI_ERROR)
+      continue;
+    const int w = (int)gm.gmBlackBoxX, h = (int)gm.gmBlackBoxY;
+    const int pitch = (w + 3) & ~3;
+    if (penX + w + 1 > texW) { penX = 1; penY += rowH + 1; rowH = 0; }
+    if (penY + h + 1 > texH) break;
+    for (int yy = 0; yy < h; ++yy)
+      for (int xx = 0; xx < w; ++xx) {
+        const int v = buf[(size_t)yy * pitch + xx];  // 0..64
+        alpha[(size_t)(penY + yy) * texW + penX + xx] = kCoverageLut[v];
+      }
+    g.w = w;
+    g.h = h;
+    g.originX = gm.gmptGlyphOrigin.x;
+    g.originY = gm.gmptGlyphOrigin.y;
+    g.u0 = (float)penX / texW;
+    g.v0 = (float)penY / texH;
+    g.u1 = (float)(penX + w) / texW;
+    g.v1 = (float)(penY + h) / texH;
+    penX += w + 1;
+    rowH = (std::max)(rowH, h);
+  }
+  SelectObject(dc, old);
+  DeleteObject(font);
+  DeleteDC(dc);
 
-  m_bitmap = new unsigned char[m_bitmapWidth * m_bitmapHeight * 4];
-
-  uint8_t *src = (uint8_t *)bits;
-  uint8_t *dst = m_bitmap;
-
-  for (int i = 0; i < m_bitmapWidth * m_bitmapHeight; i++) {
-    uint8_t b = src[i * 4 + 0];
-    uint8_t g = src[i * 4 + 1];
-    uint8_t r = src[i * 4 + 2];
-    int gray = (static_cast<int>(r) + static_cast<int>(g) + static_cast<int>(b)) / 3;
-    uint8_t alpha = static_cast<uint8_t>(255 - gray);
-
-    dst[i * 4 + 0] = 255;
-    dst[i * 4 + 1] = 255;
-    dst[i * 4 + 2] = 255;
-    dst[i * 4 + 3] = alpha;
+  {
+    const Glyph &h = a->glyphs['H' - kFirst];
+    if (h.h > 0 && h.originY > 0) a->capPx = (float)h.originY;
   }
 
-  glGenTextures(1, &m_texture);
-  glBindTexture(GL_TEXTURE_2D, m_texture);
+  std::vector<unsigned char> rgba((size_t)texW * texH * 4);
+  for (size_t p = 0; p < alpha.size(); ++p) {
+    rgba[p * 4 + 0] = rgba[p * 4 + 1] = rgba[p * 4 + 2] = 255;
+    rgba[p * 4 + 3] = alpha[p];
+  }
+  GLint prev = 0;
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev);
+  glGenTextures(1, &a->tex);
+  glBindTexture(GL_TEXTURE_2D, a->tex);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, m_bitmapWidth, m_bitmapHeight, 0,
-               GL_RGBA, GL_UNSIGNED_BYTE, m_bitmap);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, texW, texH, 0, GL_RGBA,
+               GL_UNSIGNED_BYTE, rgba.data());
+  glBindTexture(GL_TEXTURE_2D, (GLuint)prev);
 
-  SelectObject(memDC, hOldFont);
-  SelectObject(memDC, hOldBitmap);
-  DeleteObject(hFont);
-  DeleteObject(hBitmap);
-  DeleteDC(memDC);
+  s.atlases[px] = a;
+  return a;
+}
 
+inline float kernBetween(unsigned char a, unsigned char b) {
+  if (a < kFirst || a > kLast || b < kFirst || b > kLast) return 0.0f;
+  const auto &m = S().kern32;
+  auto it = m.find((uint32_t)a << 8 | b);
+  return it == m.end() ? 0.0f : it->second;
+}
+
+bool colorFromCode(char code, uint32_t base, uint32_t &out) {
+  switch (code) {
+  case '0': out = 0xFF000000; return true;
+  case '1': out = 0xFF0000AA; return true;
+  case '2': out = 0xFF00AA00; return true;
+  case '3': out = 0xFF00AAAA; return true;
+  case '4': out = 0xFFAA0000; return true;
+  case '5': out = 0xFFAA00AA; return true;
+  case '6': out = 0xFFFFAA00; return true;
+  case '7': out = 0xFFAAAAAA; return true;
+  case '8': out = 0xFF555555; return true;
+  case '9': out = 0xFF5555FF; return true;
+  case 'a': out = 0xFF55FF55; return true;
+  case 'b': out = 0xFF55FFFF; return true;
+  case 'c': out = 0xFFFF5555; return true;
+  case 'd': out = 0xFFFF55FF; return true;
+  case 'e': out = 0xFFFFFF55; return true;
+  case 'f': out = 0xFFFFFFFF; return true;
+  case 'r': out = base; return true;
+  default: return false;
+  }
+}
+
+} // namespace
+
+
+FontRenderer::FontRenderer() : m_initialized(false) {}
+FontRenderer::~FontRenderer() {}
+
+bool FontRenderer::init(HDC) {
   m_initialized = true;
   return true;
 }
 
+void FontRenderer::setFace(const std::string &family) {
+  Shared &s = S();
+  const std::string resolved = faceFor(family).family;
+  if (resolved == s.family) return;
+  s.family = resolved;
+  ++s.generation;
+}
+
+const std::string &FontRenderer::getFace() { return S().family; }
+
+std::string FontRenderer::gdiFaceFor(const std::string &family, int *weight,
+                                     bool *embedded) {
+  registerEmbeddedFonts();
+  const FaceInfo &f = faceFor(family);
+  if (weight) *weight = f.weight;
+  if (embedded) *embedded = f.resourceId != 0;
+  return f.gdiFace;
+}
+
+void FontRenderer::setPixelScale(float p) { S().pixelScale = (p > 0.05f) ? p : 1.0f; }
+float FontRenderer::getPixelScale() { return S().pixelScale; }
+
 float FontRenderer::getCharWidth(char c) const {
-  if (c < 32 || c > 126)
-    return 8.0f;
-  return (float)m_charWidths[(unsigned char)c];
+  buildMetrics();
+  const unsigned char u = (unsigned char)c;
+  if (u < kFirst || u > kLast) return 8.0f;
+  return S().adv32[u - kFirst];
+}
+
+float FontRenderer::getStringWidth(const std::string &text) {
+  buildMetrics();
+  const Shared &s = S();
+  float w = 0.0f;
+  unsigned char prev = 0;
+  for (size_t i = 0; i < text.size(); ++i) {
+    unsigned char ch = (unsigned char)text[i];
+    if (ch == 0xC2 && i + 1 < text.size() && (unsigned char)text[i + 1] == 0xA7) {
+      i += 2;
+      continue;
+    }
+    if ((ch == 0xA7 || ch == '&') && i + 1 < text.size()) {
+      uint32_t dummy;
+      if (colorFromCode((char)tolower((unsigned char)text[i + 1]), 0, dummy)) {
+        ++i;
+        continue;
+      }
+    }
+    if (ch < kFirst || ch > kLast) continue;
+    w += s.adv32[ch - kFirst] + kernBetween(prev, ch);
+    prev = ch;
+  }
+  return w * 0.5f;
 }
 
 void FontRenderer::drawString(float x, float y, const std::string &text,
                               uint32_t color, float scale) {
-  if (!m_initialized || text.empty())
-    return;
+  if (text.empty() || scale <= 0.0f) return;
+  const Shared &s0 = S();
+  const float ps = s0.pixelScale;
+  const int px = std::clamp((int)std::lround(32.0f * scale * ps), 6, 120);
+  Atlas *a = atlasFor(px);
+  if (!a || !a->tex) return;
+  const Shared &s = S();
 
-  float r = ((color >> 16) & 0xFF) / 255.0f;
-  float g = ((color >> 8) & 0xFF) / 255.0f;
-  float b = (color & 0xFF) / 255.0f;
-  float a = ((color >> 24) & 0xFF) / 255.0f;
-  if (a == 0.0f)
-    a = 1.0f;
+  float baseA = ((color >> 24) & 0xFF) / 255.0f;
+  if (baseA == 0.0f) baseA = 1.0f;
+  auto setColor = [&](uint32_t c, float aOverride) {
+    float aa = ((c >> 24) & 0xFF) / 255.0f;
+    if (aa == 0.0f) aa = aOverride;
+    glColor4f(((c >> 16) & 0xFF) / 255.0f, ((c >> 8) & 0xFF) / 255.0f,
+              (c & 0xFF) / 255.0f, aa);
+  };
 
   glEnable(GL_TEXTURE_2D);
-  glBindTexture(GL_TEXTURE_2D, m_texture);
+  glBindTexture(GL_TEXTURE_2D, a->tex);
   glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  setColor(color, baseA);
 
-  glColor4f(r, g, b, a);
-
-  const int charSize = 64;
-  const int charsPerRow = m_bitmapWidth / charSize;
-  const float renderScale = scale;
-
-  float currentX = x;
+  const float inv = 1.0f / ps;
+  const float baselinePx = std::round((y + 23.5f * scale) * ps + a->capPx * 0.5f);
+  float penPx = x * ps;
+  const float advScale = scale * ps;
 
   glBegin(GL_QUADS);
-  for (size_t k = 0; k < text.length(); k++) {
+  unsigned char prev = 0;
+  for (size_t k = 0; k < text.size(); ++k) {
     unsigned char ch = (unsigned char)text[k];
-
-    if (ch == 167 || ch == '&') {
-      if (k + 1 < text.length()) {
-        char code = tolower(text[k + 1]);
-        uint32_t newColor = color;
-        bool found = true;
-        if (code == '0')
-          newColor = 0xFF000000;
-        else if (code == '1')
-          newColor = 0xFF0000AA;
-        else if (code == '2')
-          newColor = 0xFF00AA00;
-        else if (code == '3')
-          newColor = 0xFF00AAAA;
-        else if (code == '4')
-          newColor = 0xFFAA0000;
-        else if (code == '5')
-          newColor = 0xFFAA00AA;
-        else if (code == '6')
-          newColor = 0xFFFFAA00;
-        else if (code == '7')
-          newColor = 0xFFAAAAAA;
-        else if (code == '8')
-          newColor = 0xFF555555;
-        else if (code == '9')
-          newColor = 0xFF5555FF;
-        else if (code == 'a')
-          newColor = 0xFF55FF55;
-        else if (code == 'b')
-          newColor = 0xFF55FFFF;
-        else if (code == 'c')
-          newColor = 0xFFFF5555;
-        else if (code == 'd')
-          newColor = 0xFFFF55FF;
-        else if (code == 'e')
-          newColor = 0xFFFFFF55;
-        else if (code == 'f')
-          newColor = 0xFFFFFFFF;
-        else if (code == 'r')
-          newColor = color;
-        else
-          found = false;
-
-        if (found) {
-          float nr = ((newColor >> 16) & 0xFF) / 255.0f;
-          float ng = ((newColor >> 8) & 0xFF) / 255.0f;
-          float nb = (newColor & 0xFF) / 255.0f;
-          float na = ((newColor >> 24) & 0xFF) / 255.0f;
-          if (na == 0.0f)
-            na = a;
-          glColor4f(nr, ng, nb, na);
-          k++;
-          continue;
-        }
+    if (ch == 0xC2 && k + 2 < text.size() && (unsigned char)text[k + 1] == 0xA7) {
+      uint32_t c;
+      if (colorFromCode((char)tolower((unsigned char)text[k + 2]), color, c))
+        setColor(c, baseA);
+      k += 2;
+      continue;
+    }
+    if ((ch == 0xA7 || ch == '&') && k + 1 < text.size()) {
+      uint32_t c;
+      if (colorFromCode((char)tolower((unsigned char)text[k + 1]), color, c)) {
+        setColor(c, baseA);
+        ++k;
+        continue;
       }
     }
-
-    if (ch < 32 || ch > 126)
-      continue;
-
-    int i = ch - 32;
-    const int charSize = 64;
-    const int charsPerRow = m_bitmapWidth / charSize;
-    int col = i % charsPerRow;
-    int row = i / charsPerRow;
-
-    float realWidth = getCharWidth((char)ch);
-    float renderWidth = (realWidth + 16.0f) * renderScale;
-    float renderHeight = (float)charSize * renderScale;
-
-    float u0 = (float)(col * charSize) / (float)m_bitmapWidth;
-    float v0 = (float)(row * charSize) / (float)m_bitmapHeight;
-    float u1 = u0 + ((realWidth + 16.0f) / (float)m_bitmapWidth);
-    float v1 = v0 + ((float)charSize / (float)m_bitmapHeight);
-
-    float x0 = currentX - (8.0f * renderScale);
-    float y0 = y - (8.0f * renderScale);
-    float x1 = x0 + renderWidth;
-    float y1 = y0 + renderHeight;
-
-    glTexCoord2f(u0, v0);
-    glVertex2f(x0, y0);
-    glTexCoord2f(u1, v0);
-    glVertex2f(x1, y0);
-    glTexCoord2f(u1, v1);
-    glVertex2f(x1, y1);
-    glTexCoord2f(u0, v1);
-    glVertex2f(x0, y1);
-
-    currentX += (realWidth + 1.0f) * renderScale;
+    if (ch < kFirst || ch > kLast) continue;
+    penPx += kernBetween(prev, ch) * advScale;
+    const Glyph &g = a->glyphs[ch - kFirst];
+    if (g.w > 0 && g.h > 0) {
+      const float gx = std::round(penPx + g.originX);
+      const float gy = baselinePx - g.originY;
+      const float x0 = gx * inv, y0 = gy * inv;
+      const float x1 = (gx + g.w) * inv, y1 = (gy + g.h) * inv;
+      glTexCoord2f(g.u0, g.v0); glVertex2f(x0, y0);
+      glTexCoord2f(g.u1, g.v0); glVertex2f(x1, y0);
+      glTexCoord2f(g.u1, g.v1); glVertex2f(x1, y1);
+      glTexCoord2f(g.u0, g.v1); glVertex2f(x0, y1);
+    }
+    penPx += s.adv32[ch - kFirst] * advScale;
+    prev = ch;
   }
   glEnd();
 
   glDisable(GL_TEXTURE_2D);
   glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-}
-
-float FontRenderer::getStringWidth(const std::string &text) {
-  float w = 0.0f;
-  const float renderScale = 0.5f;
-  for (size_t i = 0; i < text.length(); i++) {
-    unsigned char ch = (unsigned char)text[i];
-    if (ch == 167 || ch == '&') {
-      if (i + 1 < text.length()) {
-        i++;
-        continue;
-      }
-    }
-    if (ch < 32 || ch > 126)
-      continue;
-    w += (getCharWidth(ch) * renderScale) + (1.0f * renderScale);
-  }
-  return w;
 }

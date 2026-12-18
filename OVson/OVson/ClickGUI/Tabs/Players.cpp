@@ -300,63 +300,93 @@ void drawModelBox(float u0, float v0, float x, float y, float z,
   glEnd();
 }
 
-void renderPlayerModel3D(float texW, float texH, float alpha, bool slim) {
+void renderPlayerModel3D(float texW, float texH, float alpha, bool slim,
+                         GLuint capeTex = 0, GLuint skinTex = 0) {
   bool is64x64 = (texH >= 64.0f);
   float armDx = slim ? 3.0f : 4.0f;
+  float rArmX = slim ? -2.0f : -3.0f;
+
+  const GLboolean hadAlphaTest = glIsEnabled(GL_ALPHA_TEST);
+  glEnable(GL_ALPHA_TEST);
+  glAlphaFunc(GL_GREATER, 0.1f * alpha);
 
   glTranslatef(0.0f, 8.0f, 0.0f);
 
-  glPushMatrix();
-  drawModelBox(0.0f, 0.0f, -4.0f, 0.0f, -4.0f, 8.0f, 8.0f, 8.0f, 0.0f, texW, texH, alpha);
-  drawModelBox(32.0f, 0.0f, -4.0f, 0.0f, -4.0f, 8.0f, 8.0f, 8.0f, 0.5f, texW, texH, alpha);
-  glPopMatrix();
+  // pass 0 = base layer, pass 1 = outer layer
+  for (int pass = 0; pass < 2; ++pass) {
+    const bool outer = (pass == 1);
 
-  glPushMatrix();
-  drawModelBox(16.0f, 16.0f, -4.0f, -12.0f, -2.0f, 8.0f, 12.0f, 4.0f, 0.0f, texW, texH, alpha);
-  if (is64x64) {
-    drawModelBox(16.0f, 32.0f, -4.0f, -12.0f, -2.0f, 8.0f, 12.0f, 4.0f, 0.25f, texW, texH, alpha);
-  }
-  glPopMatrix();
+    // head
+    if (!outer)
+      drawModelBox(0.0f, 0.0f, -4.0f, 0.0f, -4.0f, 8.0f, 8.0f, 8.0f, 0.0f, texW, texH, alpha);
+    else
+      drawModelBox(32.0f, 0.0f, -4.0f, 0.0f, -4.0f, 8.0f, 8.0f, 8.0f, 0.5f, texW, texH, alpha);
 
-  glPushMatrix();
-  glTranslatef(-5.0f, -2.0f, 0.0f);
-  {
-    float rArmX = slim ? -2.0f : -3.0f;
-    drawModelBox(40.0f, 16.0f, rArmX, -10.0f, -2.0f, armDx, 12.0f, 4.0f, 0.0f, texW, texH, alpha);
-    if (is64x64) {
+    // body
+    if (!outer)
+      drawModelBox(16.0f, 16.0f, -4.0f, -12.0f, -2.0f, 8.0f, 12.0f, 4.0f, 0.0f, texW, texH, alpha);
+    else if (is64x64)
+      drawModelBox(16.0f, 32.0f, -4.0f, -12.0f, -2.0f, 8.0f, 12.0f, 4.0f, 0.25f, texW, texH, alpha);
+
+    // right arm
+    glPushMatrix();
+    glTranslatef(-5.0f, -2.0f, 0.0f);
+    if (!outer)
+      drawModelBox(40.0f, 16.0f, rArmX, -10.0f, -2.0f, armDx, 12.0f, 4.0f, 0.0f, texW, texH, alpha);
+    else if (is64x64)
       drawModelBox(40.0f, 32.0f, rArmX, -10.0f, -2.0f, armDx, 12.0f, 4.0f, 0.25f, texW, texH, alpha);
+    glPopMatrix();
+
+    // left arm
+    glPushMatrix();
+    glTranslatef(5.0f, -2.0f, 0.0f);
+    if (is64x64) {
+      if (!outer)
+        drawModelBox(32.0f, 48.0f, -1.0f, -10.0f, -2.0f, armDx, 12.0f, 4.0f, 0.0f, texW, texH, alpha);
+      else
+        drawModelBox(48.0f, 48.0f, -1.0f, -10.0f, -2.0f, armDx, 12.0f, 4.0f, 0.25f, texW, texH, alpha);
+    } else if (!outer) {
+      drawModelBox(40.0f, 16.0f, -1.0f, -10.0f, -2.0f, 4.0f, 12.0f, 4.0f, 0.0f, texW, texH, alpha, true);
     }
-  }
-  glPopMatrix();
+    glPopMatrix();
 
-  glPushMatrix();
-  glTranslatef(5.0f, -2.0f, 0.0f);
-  if (is64x64) {
-    drawModelBox(32.0f, 48.0f, -1.0f, -10.0f, -2.0f, armDx, 12.0f, 4.0f, 0.0f, texW, texH, alpha);
-    drawModelBox(48.0f, 48.0f, -1.0f, -10.0f, -2.0f, armDx, 12.0f, 4.0f, 0.25f, texW, texH, alpha);
-  } else {
-    drawModelBox(40.0f, 16.0f, -1.0f, -10.0f, -2.0f, 4.0f, 12.0f, 4.0f, 0.0f, texW, texH, alpha, true);
-  }
-  glPopMatrix();
+    // right leg
+    glPushMatrix();
+    glTranslatef(-2.0f, -12.0f, 0.0f);
+    if (!outer)
+      drawModelBox(0.0f, 16.0f, -2.0f, -12.0f, -2.0f, 4.0f, 12.0f, 4.0f, 0.0f, texW, texH, alpha);
+    else if (is64x64)
+      drawModelBox(0.0f, 32.0f, -2.0f, -12.0f, -2.0f, 4.0f, 12.0f, 4.0f, 0.25f, texW, texH, alpha);
+    glPopMatrix();
 
-  glPushMatrix();
-  glTranslatef(-2.0f, -12.0f, 0.0f);
-  drawModelBox(0.0f, 16.0f, -2.0f, -12.0f, -2.0f, 4.0f, 12.0f, 4.0f, 0.0f, texW, texH, alpha);
-  if (is64x64) {
-    drawModelBox(0.0f, 32.0f, -2.0f, -12.0f, -2.0f, 4.0f, 12.0f, 4.0f, 0.25f, texW, texH, alpha);
+    // left leg
+    glPushMatrix();
+    glTranslatef(2.0f, -12.0f, 0.0f);
+    if (is64x64) {
+      if (!outer)
+        drawModelBox(16.0f, 48.0f, -2.0f, -12.0f, -2.0f, 4.0f, 12.0f, 4.0f, 0.0f, texW, texH, alpha);
+      else
+        drawModelBox(0.0f, 48.0f, -2.0f, -12.0f, -2.0f, 4.0f, 12.0f, 4.0f, 0.25f, texW, texH, alpha);
+    } else if (!outer) {
+      // Legacy 64x32 mirror
+      drawModelBox(0.0f, 16.0f, -2.0f, -12.0f, -2.0f, 4.0f, 12.0f, 4.0f, 0.0f, texW, texH, alpha, true);
+    }
+    glPopMatrix();
   }
-  glPopMatrix();
 
-  glPushMatrix();
-  glTranslatef(2.0f, -12.0f, 0.0f);
-  if (is64x64) {
-    drawModelBox(16.0f, 48.0f, -2.0f, -12.0f, -2.0f, 4.0f, 12.0f, 4.0f, 0.0f, texW, texH, alpha);
-    drawModelBox(0.0f, 48.0f, -2.0f, -12.0f, -2.0f, 4.0f, 12.0f, 4.0f, 0.25f, texW, texH, alpha);
-  } else {
-    // Legacy 64x32 mirror
-    drawModelBox(0.0f, 16.0f, -2.0f, -12.0f, -2.0f, 4.0f, 12.0f, 4.0f, 0.0f, texW, texH, alpha, true);
+  if (capeTex) {
+    glBindTexture(GL_TEXTURE_2D, capeTex);
+    glPushMatrix();
+    glTranslatef(0.0f, 0.0f, -2.0f);       // top of the body, at its back
+    glRotatef(6.0f, 1.0f, 0.0f, 0.0f);     // bottom swings backwards
+    glRotatef(180.0f, 0.0f, 1.0f, 0.0f);
+    drawModelBox(0.0f, 0.0f, -5.0f, -16.0f, 0.0f, 10.0f, 16.0f, 1.0f, 0.0f,
+                 64.0f, 32.0f, alpha);
+    glPopMatrix();
+    if (skinTex) glBindTexture(GL_TEXTURE_2D, skinTex);
   }
-  glPopMatrix();
+
+  if (!hadAlphaTest) glDisable(GL_ALPHA_TEST);
 }
 
 } // anonymous namespace
@@ -392,12 +422,16 @@ void renderPlayers(TabCtx &ctx) {
   }
 
   {
-    float iconCx = searchX + 16.0f;
-    float iconCy = cy + searchH * 0.5f - 1.0f;
-    float r = 4.5f;
+    const float r = 4.5f;
+    const float handle = 4.0f;  // handle length along the diagonal
+    const float glyphShift = ((r + handle) * 0.7071f - r) * 0.5f;  // handle pulls the glyph centre down-right
+    float iconCx = searchX + 16.0f - glyphShift;
+    float iconCy = cy + searchH * 0.5f - glyphShift + 1.5f;
     DWORD iconCol = s_typingSearch ? ClickGUITheme::accent() : 0xFF7A8090;
     RenderUtils::drawCircle(iconCx, iconCy, r, applyAlpha(iconCol, alpha));
     RenderUtils::drawCircle(iconCx, iconCy, r - 1.3f, applyAlpha(ClickGUITheme::inset(), alpha));
+    glDisable(GL_TEXTURE_2D);  // drawCircle re-enables it; lines must be untextured
+    glEnable(GL_LINE_SMOOTH);
     glLineWidth(1.6f);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -407,9 +441,10 @@ void renderPlayers(TabCtx &ctx) {
     float bF = (iconCol & 0xFF) / 255.0f;
     glColor4f(rF, gF, bF, aF);
     glBegin(GL_LINES);
-    glVertex2f(iconCx + 3.0f, iconCy + 3.0f);
-    glVertex2f(iconCx + 7.0f, iconCy + 7.0f);
+    glVertex2f(iconCx + r * 0.7071f, iconCy + r * 0.7071f);
+    glVertex2f(iconCx + (r + handle) * 0.7071f, iconCy + (r + handle) * 0.7071f);
     glEnd();
+    glDisable(GL_LINE_SMOOTH);
     glLineWidth(1.0f);
   }
   glEnable(GL_TEXTURE_2D);
@@ -422,16 +457,16 @@ void renderPlayers(TabCtx &ctx) {
 
   float textX = searchX + 32.0f;
   g_guiFont.drawString(
-      textX, cy + 7.5f, dispSearch,
+      textX, textY(cy, searchH, 0.48f), dispSearch,
       applyAlpha(s_typingSearch ? 0xFFFFFFFF : 0xFF656A78, alpha), 0.48f);
 
   bool hClear = false;
   if (!s_playerSearch.empty()) {
     float clearX = searchX + inputW - 22.0f;
-    float clearY = cy + 10.0f;
+    float clearY = cy + searchH * 0.5f - 6.0f;
     hClear = isHovered(mx, my, clearX - 4.0f, clearY - 4.0f, 20.0f, 20.0f);
     g_guiFont.drawString(
-        clearX, clearY, "\xC3\x97", // × symbol
+        clearX, textY(cy, searchH, 0.44f), "x", // glyph atlas is ASCII-only
         applyAlpha(hClear ? 0xFFFFFFFF : 0xFF7A8090, alpha), 0.44f);
     if (clickEvent && hClear) {
       s_playerSearch.clear();
@@ -460,7 +495,7 @@ void renderPlayers(TabCtx &ctx) {
   const char *btnLabel = s_searching ? "Searching" : "Search";
   float lblW = g_guiFont.getStringWidth(btnLabel) * (0.40f / 0.5f);
   g_guiFont.drawString(
-      btnX + (btnW - lblW) * 0.5f, cy + 9.5f, btnLabel,
+      btnX + (btnW - lblW) * 0.5f, textY(cy, searchH, 0.40f), btnLabel,
       applyAlpha(canSearch ? (hBtn ? 0xFFFFFFFF : ClickGUITheme::accent()) : 0xFF656A78, alpha), 0.40f);
 
   if (clickEvent && hBtn && canSearch) {
@@ -480,8 +515,8 @@ void renderPlayers(TabCtx &ctx) {
     std::string loadText = "Fetching stats";
     for (int i = 0; i < dots; i++)
       loadText += ".";
-    g_guiFont.drawString(mainX + 210, cy + 16, loadText,
-                         applyAlpha(0xFFA0A0A5, alpha));
+    drawTextV(mainX + 210, cy, loadCardH, loadText,
+              applyAlpha(0xFFA0A0A5, alpha), 0.44f);
     cy += loadCardH + 10;
   } else if (s_hasLookup) {
     if (s_skinPendingReady) {
@@ -502,6 +537,26 @@ void renderPlayers(TabCtx &ctx) {
       s_lookupSkinTexH = s_skinPendingH;
       s_skinPendingReady = false;
       s_skinPendingData.clear();
+    }
+
+    if (s_capePendingReady) {
+      if (s_lookupCapeTexId) {
+        glDeleteTextures(1, &s_lookupCapeTexId);
+        s_lookupCapeTexId = 0;
+      }
+      if (!s_capePendingData.empty() && s_capePendingW > 0 && s_capePendingH > 0) {
+        glGenTextures(1, &s_lookupCapeTexId);
+        glBindTexture(GL_TEXTURE_2D, s_lookupCapeTexId);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, s_capePendingW, s_capePendingH,
+                     0, GL_RGBA, GL_UNSIGNED_BYTE, s_capePendingData.data());
+        glBindTexture(GL_TEXTURE_2D, 0);
+      }
+      s_capePendingData.clear();
+      s_capePendingReady = false;
     }
 
     if (s_headPendingReady) {
@@ -702,14 +757,10 @@ void renderPlayers(TabCtx &ctx) {
     drawThemeCard(skinX, skinY, skinPaneW, mainH, false, alpha);
     glEnable(GL_TEXTURE_2D);
 
-    std::string titleStr = "3D SKIN PREVIEW";
-    if (s_lookupSkinTexId) {
-      titleStr += s_skinIsSlim ? " \xC2\xA7" "b[SLIM]" : " \xC2\xA7" "7[CLASSIC]";
-    }
+    const std::string titleStr = "3D SKIN PREVIEW";
     g_guiFont.drawString(skinX + 14.0f, skinY + 10.0f, titleStr,
                          applyAlpha(0xFF8A90A0, alpha), 0.34f);
 
-    // Mouse drag to rotate
     bool hSkinPane = isHovered(mx, my, skinX, skinY + 26.0f, skinPaneW, mainH - 26.0f);
     if (clickEvent && hSkinPane) {
       s_skinDragging = true;
@@ -740,11 +791,10 @@ void renderPlayers(TabCtx &ctx) {
 
       glDisable(GL_TEXTURE_2D);
       RenderUtils::drawGlow(centerX - 35.0f, centerY - 45.0f, 70.0f, 110.0f, 24.0f,
-                           ClickGUITheme::accent(), 0.14f * alpha);
+                            ClickGUITheme::accent(), 0.14f * alpha);
       RenderUtils::drawRoundedRect(centerX - 30.0f, centerY + 82.0f, 60.0f, 7.0f, 3.5f, 0xFF000000, 0.40f * alpha);
       glEnable(GL_TEXTURE_2D);
 
-      // Save current GL state
       GLint viewport[4];
       glGetIntegerv(GL_VIEWPORT, viewport);
       GLfloat prevProjMatrix[16], prevMVMatrix[16];
@@ -758,14 +808,14 @@ void renderPlayers(TabCtx &ctx) {
       float renderW = skinPaneW;
       float renderH = mainH - 26.0f;
 
-      int vpX = (int)(renderX);
-      int vpY = viewport[3] - (int)(renderY + renderH);
-      int vpW = (int)(renderW);
-      int vpH = (int)(renderH);
+      const float gs = ClickGUIHelpers::guiScale();
+      int vpX = (int)(renderX * gs);
+      int vpY = viewport[3] - (int)((renderY + renderH) * gs);
+      int vpW = (int)(renderW * gs);
+      int vpH = (int)(renderH * gs);
 
       glViewport(vpX, vpY, vpW, vpH);
 
-      // Perspective projection
       glMatrixMode(GL_PROJECTION);
       glLoadIdentity();
       float aspect = renderW / renderH;
@@ -775,14 +825,12 @@ void renderPlayers(TabCtx &ctx) {
       float right = top * aspect;
       glFrustum(-right, right, -top, top, nearP, farP);
 
-      // Modelview: camera + model rotation
       glMatrixMode(GL_MODELVIEW);
       glLoadIdentity();
       glTranslatef(0.0f, 0.0f, -68.0f);
       glRotatef(s_skinPitch, 1.0f, 0.0f, 0.0f);
       glRotatef(s_skinYaw, 0.0f, 1.0f, 0.0f);
 
-      // Enable depth test for proper 3D rendering
       glEnable(GL_DEPTH_TEST);
       glDepthFunc(GL_LEQUAL);
       glClear(GL_DEPTH_BUFFER_BIT);
@@ -793,11 +841,11 @@ void renderPlayers(TabCtx &ctx) {
       glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
       glBindTexture(GL_TEXTURE_2D, s_lookupSkinTexId);
 
-      renderPlayerModel3D((float)s_lookupSkinTexW, (float)s_lookupSkinTexH, alpha, s_skinIsSlim);
+      renderPlayerModel3D((float)s_lookupSkinTexW, (float)s_lookupSkinTexH, alpha, s_skinIsSlim,
+                          s_lookupCapeTexId, s_lookupSkinTexId);
 
       glBindTexture(GL_TEXTURE_2D, 0);
 
-      // Restore previous GL state
       if (!depthWasEnabled) glDisable(GL_DEPTH_TEST);
       if (cullWasEnabled) glEnable(GL_CULL_FACE);
 
@@ -839,7 +887,7 @@ void renderPlayers(TabCtx &ctx) {
       RenderUtils::drawRoundedRect(statsX + 2.0f, chipY + 4.0f, 3.0f, chipH - 8.0f, 1.5f, 0xFFF59E0B, 0.9f * alpha);
       glEnable(GL_TEXTURE_2D);
       std::string wsStr = "\xC2\xA7" "6Winstreak: \xC2\xA7" "f" + std::to_string(ws);
-      g_guiFont.drawString(statsX + 10.0f, chipY + 7.0f, wsStr, applyAlpha(0xFFFFFFFF, alpha), 0.38f);
+      g_guiFont.drawString(statsX + 10.0f, textY(chipY, chipH, 0.38f), wsStr, applyAlpha(0xFFFFFFFF, alpha), 0.38f);
 
       float chip2X = statsX + chipW + chipGap;
       glDisable(GL_TEXTURE_2D);
@@ -847,7 +895,7 @@ void renderPlayers(TabCtx &ctx) {
       RenderUtils::drawRoundedRect(chip2X + 2.0f, chipY + 4.0f, 3.0f, chipH - 8.0f, 1.5f, 0xFF3B82F6, 0.9f * alpha);
       glEnable(GL_TEXTURE_2D);
       std::string gmStr = "\xC2\xA7" "9Games: \xC2\xA7" "f" + fmtK(games);
-      g_guiFont.drawString(chip2X + 10.0f, chipY + 7.0f, gmStr, applyAlpha(0xFFFFFFFF, alpha), 0.38f);
+      g_guiFont.drawString(chip2X + 10.0f, textY(chipY, chipH, 0.38f), gmStr, applyAlpha(0xFFFFFFFF, alpha), 0.38f);
 
       float chip3X = chip2X + chipW + chipGap;
       glDisable(GL_TEXTURE_2D);
@@ -855,7 +903,7 @@ void renderPlayers(TabCtx &ctx) {
       RenderUtils::drawRoundedRect(chip3X + 2.0f, chipY + 4.0f, 3.0f, chipH - 8.0f, 1.5f, 0xFF10B981, 0.9f * alpha);
       glEnable(GL_TEXTURE_2D);
       std::string wrStr = "\xC2\xA7" "aWin Rate: \xC2\xA7" "f" + fmtR(winRatePct) + "%";
-      g_guiFont.drawString(chip3X + 10.0f, chipY + 7.0f, wrStr, applyAlpha(0xFFFFFFFF, alpha), 0.38f);
+      g_guiFont.drawString(chip3X + 10.0f, textY(chipY, chipH, 0.38f), wrStr, applyAlpha(0xFFFFFFFF, alpha), 0.38f);
     }
 
     struct ModernStatCard {

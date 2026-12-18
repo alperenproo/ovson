@@ -1,12 +1,12 @@
 #define WIN32_LEAN_AND_MEAN
 #include "StatsTracker.internal.h"
+#include "TeamColors.h"
 
 #include "../Chat/ChatSDK.h"
 #include "../Config/Config.h"
 #include "../Config/StatColors.h"
 #include "../Render/NotificationManager.h"
-#include "../Services/AbyssService.h"
-#include "../Services/PrismService.h"
+#include "../Services/KeylessStats.h"
 #include "../Render/RenderHook.h"
 #include "../Services/AuroraService.h"
 #include "../Services/Hypixel.h"
@@ -14,12 +14,14 @@
 #include "../Services/SeraphService.h"
 #include "../Services/UrchinService.h"
 #include "../Utils/BedwarsPrestiges.h"
+#include "../Utils/LobbyDebug.h"
 #include "../Utils/Logger.h"
 #include "../Utils/SafeGuard.h"
 #include "../Utils/ThreadTracker.h"
 #include "../Utils/Timer.h"
 
 #include <Windows.h>
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <functional>
@@ -40,6 +42,7 @@ static std::unordered_map<std::string, ULONGLONG> g_renderRequestLast;
 
 void requestStatsForVisiblePlayer(const std::string &name,
                                   const std::string &forcedUuid) {
+  if (!g_inHypixelGame && !g_inPreGameLobby && !g_inReplay) return;
   if (name.empty() || name.length() > 16) return;
   for (char c : name) {
     if (!isalnum((unsigned char)c) && c != '_') return;
@@ -56,26 +59,57 @@ void requestStatsForVisiblePlayer(const std::string &name,
       return;
     g_renderRequestLast[name] = now;
   }
-  std::thread(fetchWorker, name, forcedUuid).detach();
+  ThreadTracker::spawn("PlayerStatsFetch.cpp:63", [=]() { fetchWorker(name, forcedUuid); });
 }
 
 void fetchWorker(std::string name, std::string forcedUuid) {
-  ThreadTracker::increment();
-  auto _cleanup = []() { ThreadTracker::decrement(); };
-  struct CleanupGuard {
-    std::function<void()> f;
-    ~CleanupGuard() {
-      if (f)
-        f();
-    }
-  } guard{_cleanup};
+  fetchWorkerBody(name, forcedUuid);
+}
 
-  SafeGuard::installSehTranslator();
-  SafeGuard::run("fetchWorker", [&]() { fetchWorkerBody(name, forcedUuid); });
+static void publishPartial(const std::string &name, Hypixel::PlayerStats stats) {
+  stats.isPartial = true;
+  std::lock_guard<std::mutex> lock(g_pendingStatsMutex);
+  auto it = g_waitingStats.find(name);
+  if (it != g_waitingStats.end())
+    it->second.stats = stats;
+  else
+    g_pendingStatsMap[name] = stats;
+}
+
+static void publishFinal(const std::string &name, const Hypixel::PlayerStats &stats) {
+  std::lock_guard<std::mutex> lock(g_pendingStatsMutex);
+  g_waitingStats.erase(name);
+  g_pendingStatsMap[name] = stats;
+}
+
+static void showWaitingStats() {
+  std::vector<std::string> due;
+  {
+    const ULONGLONG now = GetTickCount64();
+    std::lock_guard<std::mutex> lock(g_pendingStatsMutex);
+    for (auto it = g_waitingStats.begin(); it != g_waitingStats.end();) {
+      if (now < it->second.showAt) {
+        ++it;
+        continue;
+      }
+      g_pendingStatsMap[it->first] = it->second.stats;
+      due.push_back(it->first);
+      it = g_waitingStats.erase(it);
+    }
+  }
+  if (due.empty()) return;
+
+  // a slow tag service must not hold up the stats of the next players
+  {
+    std::lock_guard<std::mutex> lock(g_queueMutex);
+    g_processedPlayers.insert(due.begin(), due.end());
+  }
+  std::lock_guard<std::mutex> lock(g_activeFetchesMutex);
+  for (const std::string &name : due) g_activeFetches.erase(name);
 }
 
 void fetchWorkerBody(const std::string &name, const std::string &forcedUuid) {
-  if (!g_initialized)
+  if (!g_initialized || (!g_inHypixelGame && !g_inPreGameLobby && !g_inReplay))
     return;
   if (name.empty() || name.length() > 16)
     return;
@@ -105,16 +139,18 @@ void fetchWorkerBody(const std::string &name, const std::string &forcedUuid) {
     }
   }
 
-  if (cacheFound) {
-    std::lock_guard<std::mutex> lock(g_pendingStatsMutex);
-    g_pendingStatsMap[name] = cachedData;
-  }
+  const std::string auroraKey = Config::getAuroraApiKey();
+  const bool wantPing = !auroraKey.empty() && isInHypixelGame() && !isInPreGameLobby();
+  const bool wantTags =
+      OVson::shouldAutoFetchTags() &&
+      (!cacheFound || (cachedData.tagsDisplay.empty() && cachedData.rawTags.empty()));
+
+  if (cacheFound && (wantPing || wantTags)) publishPartial(name, cachedData);
 
   bool fetchError = false;
   std::string uuidToF;
   Hypixel::PlayerStats fetchedStats;
-  AbyssService::LastError lastErr = AbyssService::LastError::None;
-  PrismService::LastError prismErr = PrismService::LastError::None;
+  KeylessStats::Errors keylessErrors;
 
   if (!cacheFound) {
     double apiStart = TimeUtil::getTime();
@@ -129,22 +165,10 @@ void fetchWorkerBody(const std::string &name, const std::string &forcedUuid) {
         static std::atomic<int> apiFailCount{0};
         static std::atomic<ULONGLONG> lastApiSuggest{0};
 
-        statsOpt = AbyssService::getPlayerStats(*uuid);
-        lastErr = AbyssService::lastError();
-        Logger::info(
-            "Abyss fetch for %s uuid=%s -> %s (lastErr=%d)", name.c_str(),
-            uuid->c_str(),
-            statsOpt ? "ok" : "nullopt", (int)lastErr);
+        statsOpt = KeylessStats::get(*uuid, &keylessErrors);
 
         if (!statsOpt) {
-          statsOpt = PrismService::getPlayerStats(*uuid);
-          prismErr = PrismService::lastError();
-          Logger::info(
-              "Prism fetch fallback for %s uuid=%s -> %s (prismErr=%d)", name.c_str(),
-              uuid->c_str(),
-              statsOpt ? "ok" : "nullopt", (int)prismErr);
-              
-          if (lastErr == AbyssService::LastError::HttpFailure && prismErr == PrismService::LastError::HttpFailure) {
+          if (keylessErrors.allUnreachable()) {
             int fails = ++apiFailCount;
             ULONGLONG nowMs = GetTickCount64();
             ULONGLONG lastShown = lastApiSuggest.load();
@@ -162,7 +186,7 @@ void fetchWorkerBody(const std::string &name, const std::string &forcedUuid) {
                     "Hypixel API key (.api new <key>) for better reliability.");
               });
             }
-          } else if (prismErr != PrismService::LastError::HttpFailure) {
+          } else if (keylessErrors.prism != PrismService::LastError::HttpFailure) {
             apiFailCount = 0;
           }
         } else {
@@ -180,18 +204,11 @@ void fetchWorkerBody(const std::string &name, const std::string &forcedUuid) {
         if (hasValidKey) {
           statsOpt = Hypixel::getPlayerStats(apiKey, *uuid);
           if (!statsOpt) {
-            Logger::info("Hypixel failed for %s uuid=%s, falling back to Abyss...", name.c_str(), uuid->c_str());
-            statsOpt = AbyssService::getPlayerStats(*uuid);
-          }
-          if (!statsOpt) {
-            Logger::info("Abyss fallback failed for %s uuid=%s, falling back to Prism...", name.c_str(), uuid->c_str());
-            statsOpt = PrismService::getPlayerStats(*uuid);
+            Logger::info("Hypixel failed for %s uuid=%s, falling back to the keyless services", name.c_str(), uuid->c_str());
+            statsOpt = KeylessStats::get(*uuid);
           }
         } else {
-          statsOpt = AbyssService::getPlayerStats(*uuid);
-          if (!statsOpt) {
-            statsOpt = PrismService::getPlayerStats(*uuid);
-          }
+          statsOpt = KeylessStats::get(*uuid);
         }
       }
 
@@ -212,15 +229,20 @@ void fetchWorkerBody(const std::string &name, const std::string &forcedUuid) {
                 CachedStats(fetchedStats, GetTickCount64());
           }
         }
+
+        if (wantPing || wantTags) {
+          WaitingStats waiting{fetchedStats, GetTickCount64() + TAG_WAIT_MS};
+          waiting.stats.isPartial = true;
+          std::lock_guard<std::mutex> lock(g_pendingStatsMutex);
+          g_waitingStats[name] = waiting;
+        }
       } else
         fetchError = true;
     } else
       fetchError = true;
   }
 
-  std::string auroraKey = Config::getAuroraApiKey();
-  if (!auroraKey.empty() && !fetchError && isInHypixelGame() &&
-      !isInPreGameLobby()) {
+  if (wantPing && !fetchError) {
     std::string currentUuid = cacheFound ? cachedData.uuid : uuidToF;
     if (!currentUuid.empty()) {
       auto pingRes = Aurora::queryPingHistory(currentUuid, auroraKey);
@@ -238,22 +260,12 @@ void fetchWorkerBody(const std::string &name, const std::string &forcedUuid) {
         if (count > 0)
           targetStats.auroraPingRecentAvg = sum / count;
 
-        std::lock_guard<std::mutex> lock(g_pendingStatsMutex);
-        g_pendingStatsMap[name] = targetStats;
+        publishPartial(name, targetStats);
       }
     }
   }
 
-  bool shouldFetchTags = false;
-  if (OVson::shouldAutoFetchTags()) {
-    if (cacheFound &&
-        (cachedData.tagsDisplay.empty() && cachedData.rawTags.empty()))
-      shouldFetchTags = true;
-    if (!cacheFound && !fetchError)
-      shouldFetchTags = true;
-  }
-
-  if (shouldFetchTags) {
+  if (wantTags && !fetchError) {
     Hypixel::PlayerStats &targetStats = cacheFound ? cachedData : fetchedStats;
     std::string currentUuid = cacheFound ? targetStats.uuid : uuidToF;
 
@@ -331,6 +343,12 @@ void fetchWorkerBody(const std::string &name, const std::string &forcedUuid) {
                                    : a);
         for (const auto &t : uT->tags)
           rTags.push_back("URCHIN:" + t.type + "\x1F" + t.reason);
+        if (activeS == "Both") {  // Seraph can still take a while (like forever LMFAOAOAOAOOOOO)
+          Hypixel::PlayerStats soFar = targetStats;
+          soFar.tagsDisplay = tagStr;
+          soFar.rawTags = rTags;
+          publishPartial(name, soFar);
+        }
       }
     }
     if ((activeS == "Seraph" || activeS == "Both") && !currentUuid.empty()) {
@@ -364,10 +382,7 @@ void fetchWorkerBody(const std::string &name, const std::string &forcedUuid) {
   }
 
   if (cacheFound) {
-    {
-      std::lock_guard<std::mutex> lock(g_pendingStatsMutex);
-      g_pendingStatsMap[name] = cachedData;
-    }
+    publishFinal(name, cachedData);
     {
       std::lock_guard<std::mutex> lockQ(g_queueMutex);
       g_processedPlayers.insert(name);
@@ -377,10 +392,7 @@ void fetchWorkerBody(const std::string &name, const std::string &forcedUuid) {
       std::lock_guard<std::mutex> lock(g_cacheMutex);
       g_persistentStatsCache[name] = {fetchedStats, now};
     }
-    {
-      std::lock_guard<std::mutex> lock(g_pendingStatsMutex);
-      g_pendingStatsMap[name] = fetchedStats;
-    }
+    publishFinal(name, fetchedStats);
     {
       std::lock_guard<std::mutex> lockQ(g_queueMutex);
       g_processedPlayers.insert(name);
@@ -391,9 +403,9 @@ void fetchWorkerBody(const std::string &name, const std::string &forcedUuid) {
     bool shouldNick = false;
     {
       std::lock_guard<std::mutex> lock(g_retryMutex);
-      if (lastErr == AbyssService::LastError::RateLimited || prismErr == PrismService::LastError::RateLimited) {
+      if (keylessErrors.rateLimited()) {
         g_retryUntil[name] = GetTickCount64() + 3000;
-      } else if (prismErr == PrismService::LastError::InternalServerError) {
+      } else if (keylessErrors.prism == PrismService::LastError::InternalServerError) {
         int count = ++g_player500Retries[name];
         if (count < 3) {
           g_retryUntil[name] = GetTickCount64() + 2000;
@@ -438,16 +450,46 @@ void fetchWorkerBody(const std::string &name, const std::string &forcedUuid) {
 
 void queuePlayersForFetching() {
   ULONGLONG now = GetTickCount64();
-  if (!g_inHypixelGame && !g_inPreGameLobby && !g_inReplay)
+  if (!g_inHypixelGame && !g_inPreGameLobby && !g_inReplay) {
+    LobbyDebug::periodicDiff(
+        "fetch.gate", 10000, "FETCH_GATE",
+        "BLOCKED: in lobby (inGame=0 preGame=0 replay=0)");
     return;
-  if (g_inHypixelGame && g_lobbyGraceTicks > 0)
+  }
+  if (g_inHypixelGame && g_lobbyGraceTicks > 0) {
+    LobbyDebug::stateChangeOrPeriodic(
+        "fetch.gate", "BLOCKED_GRACE", 5000, "FETCH_GATE",
+        "BLOCKED: inGame=1 but g_lobbyGraceTicks=%d > 0", g_lobbyGraceTicks);
     return;
-  if (g_onlinePlayers.empty())
+  }
+  if (g_onlinePlayers.empty()) {
+    LobbyDebug::periodicDiff(
+        "fetch.gate", 5000, "FETCH_GATE",
+        "BLOCKED: g_onlinePlayers is EMPTY (inGame=%d preGame=%d replay=%d)",
+        g_inHypixelGame ? 1 : 0, g_inPreGameLobby ? 1 : 0, g_inReplay ? 1 : 0);
     return;
+  }
 
   std::string mode = Config::getOverlayMode();
-  if (mode == "invisible" && !Config::isTabEnabled())
+  if (mode == "invisible" && !Config::isTabEnabled()) {
+    LobbyDebug::periodicDiff(
+        "fetch.gate", 5000, "FETCH_GATE",
+        "BLOCKED: overlayMode='invisible' && TabStats=0 (BetterTab=%d)",
+        Config::isBetterTabModeEnabled() ? 1 : 0);
     return;
+  }
+
+  {
+    char fSig[128];
+    sprintf_s(fSig, "OPEN|g=%d|p=%d|r=%d|m=%s", g_inHypixelGame ? 1 : 0,
+              g_inPreGameLobby ? 1 : 0, g_inReplay ? 1 : 0, mode.c_str());
+    LobbyDebug::stateChangeOrPeriodic(
+        "fetch.gate", std::string(fSig), 10000, "FETCH_GATE",
+        "OPEN: onlinePlayers=%zu processed=%zu | inGame=%d preGame=%d replay=%d mode='%s'",
+        g_onlinePlayers.size(), g_processedPlayers.size(),
+        g_inHypixelGame ? 1 : 0, g_inPreGameLobby ? 1 : 0, g_inReplay ? 1 : 0,
+        mode.c_str());
+  }
 
   std::lock_guard<std::mutex> qLock(g_queueMutex);
   std::lock_guard<std::mutex> rLock(g_retryMutex);
@@ -455,11 +497,18 @@ void queuePlayersForFetching() {
 
   int spawnedThisTick = 0;
 
+  const bool preGameOnlyManual = g_inPreGameLobby;
+
   for (const auto &name : g_onlinePlayers) {
     if ((int)g_activeFetches.size() >= MAX_CONCURRENT_FETCHES)
       break;
     if (spawnedThisTick >= 4)
       break;
+
+    if (preGameOnlyManual &&
+        std::find(g_manualPushedPlayers.begin(), g_manualPushedPlayers.end(),
+                  name) == g_manualPushedPlayers.end())
+      continue;
 
     if (g_processedPlayers.find(name) != g_processedPlayers.end())
       continue;
@@ -479,7 +528,7 @@ void queuePlayersForFetching() {
     }
 
     g_activeFetches.insert(name);
-    std::thread(fetchWorker, name, uuidToUse).detach();
+    ThreadTracker::spawn("PlayerStatsFetch.cpp:526", [=]() { fetchWorker(name, uuidToUse); });
     spawnedThisTick++;
   }
 }
@@ -488,7 +537,10 @@ void processPendingStats() {
   std::string name;
   Hypixel::PlayerStats stats;
   bool found = false;
+  bool alreadyPrinted = false;
+  std::vector<std::string> printedTags;
 
+  showWaitingStats();
   {
     std::lock_guard<std::mutex> lock(g_pendingStatsMutex);
     if (!g_pendingStatsMap.empty()) {
@@ -497,6 +549,13 @@ void processPendingStats() {
       stats = it->second;
       found = true;
       g_pendingStatsMap.erase(it);
+
+      auto itPrinted = g_printedPartial.find(name);
+      if (itPrinted != g_printedPartial.end()) {
+        alreadyPrinted = true;
+        printedTags = itPrinted->second;
+        if (!stats.isPartial) g_printedPartial.erase(itPrinted);
+      }
     }
   }
 
@@ -533,7 +592,7 @@ void processPendingStats() {
       }
     }
   }
-  if (!online && !forceOutput && !isRealName)
+  if (!online && !forceOutput && !isRealName && !alreadyPrinted)
     return;
 
   if (g_isNicked && !g_activeNick.empty() && name == g_activeNick) {
@@ -554,9 +613,8 @@ void processPendingStats() {
   wlrSs << std::fixed << std::setprecision(2) << wlr;
 
   std::string team;
-  auto itT = g_playerTeamColor.find(name);
-  if (itT != g_playerTeamColor.end())
-    team = itT->second;
+  if (teamColors().contains(name))
+    team = teamColors().get(name);
   else if (!g_localTeam.empty() && !realLocal.empty() && name == realLocal) {
     team = g_localTeam;
   }
@@ -784,6 +842,14 @@ void processPendingStats() {
   {
     std::lock_guard<std::recursive_mutex> lock(g_statsMutex);
     stats.teamColor = team;
+    auto itShown = g_playerStatsMap.find(name);
+    if (itShown != g_playerStatsMap.end()) {  // read from the game since
+      if (itShown->second.healthKnown) {
+        stats.healthKnown = true;
+        stats.inGameHealth = itShown->second.inGameHealth;
+      }
+      if (stats.lastPing < 0) stats.lastPing = itShown->second.lastPing;
+    }
     if (!cleanName.empty())
       g_playerStatsMap[cleanName] = stats;
     g_playerStatsMap[name] = stats;
@@ -815,7 +881,12 @@ void processPendingStats() {
   };
 
   bool shouldPrintChat = forceOutput || (Config::getOverlayMode() == "chat" && (realLocal.empty() || name != realLocal));
-  if (shouldPrintChat) {
+  const bool onlyNewTags = alreadyPrinted && !forceOutput;
+  if (shouldPrintChat || onlyNewTags) {
+    if (stats.isPartial) {
+      std::lock_guard<std::mutex> lock(g_pendingStatsMutex);
+      g_printedPartial[name] = stats.rawTags;
+    }
     struct TagInfo { std::string text; std::string reason; };
     std::vector<TagInfo> tags;
 
@@ -836,6 +907,9 @@ void processPendingStats() {
 
     for (const auto &raw : stats.rawTags) {
       if (raw == "URCHIN_CHECKED" || raw == "SERAPH_CHECKED") continue;
+      if (onlyNewTags &&
+          std::find(printedTags.begin(), printedTags.end(), raw) != printedTags.end())
+        continue;
       size_t sep = raw.find('\x1F');
       if (sep != std::string::npos) {
         std::string service_type = raw.substr(0, sep);
@@ -861,6 +935,7 @@ void processPendingStats() {
       }
     }
 
+    if (onlyNewTags) msg = std::string(team.empty() ? white : tcol) + name;
     std::string text = ChatSDK::formatPrefix() + msg;
 
     if (!tags.empty()) {
@@ -871,7 +946,8 @@ void processPendingStats() {
       }
       json += "]}";
 
-      std::string tagsStr = stats.tagsDisplay;
+      std::string tagsStr;
+      for (const auto &tag : tags) tagsStr += " " + tag.text;
       while (!tagsStr.empty() && tagsStr[0] == ' ') tagsStr.erase(0, 1);
       std::string fallbackMsg = text;
       if (!tagsStr.empty()) {
@@ -881,7 +957,7 @@ void processPendingStats() {
       RenderHook::enqueueTask([json, fallbackMsg]() {
         ChatSDK::showJsonMessage(json, fallbackMsg);
       });
-    } else {
+    } else if (!onlyNewTags) {
       RenderHook::enqueueTask([text]() {
         ChatSDK::showClientMessage(text);
       });
@@ -904,7 +980,7 @@ void processPendingStats() {
                 "getName", "func_70005_c_",
                 "h_", "e_", "f_", "g_", "i_", "j_", "k_", nullptr};
             for (int i = 0; nameMethods[i]; i++) {
-              m_getName = env->GetMethodID(epCls, nameMethods[i], "()Ljava/lang/String;");
+              m_getName = Remap::methodID(env, epCls, nameMethods[i], "()Ljava/lang/String;");
               if (env->ExceptionCheck()) {
                 env->ExceptionClear();
               } else if (m_getName) {

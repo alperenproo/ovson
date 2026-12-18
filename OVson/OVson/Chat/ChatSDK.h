@@ -18,7 +18,10 @@ namespace ChatSDK {
 	std::string getLatestChatMessage();
 	std::vector<std::string> getNewMessages();
 
+
 	std::string formatPrefix();
+	void setPrefix(const std::string& prefix);
+	bool isOwnMessage(const std::string& plainLine);
 	bool showPrefixed(const std::string& message);
 	bool showPrefixedf(const char* fmt, ...);
 	void initialize();

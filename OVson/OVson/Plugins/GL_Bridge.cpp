@@ -1,4 +1,10 @@
 #include "GL_Bridge.h"
+#include "../Render/RenderUtils.h"
+#include "../Utils/stb_image.h"
+#include <cstdio>
+#include <string>
+#include <vector>
+#include "PluginLoader.h"
 #include <windows.h>
 #include <GL/GL.h>
 #include <string>
@@ -19,6 +25,8 @@ static void JNICALL gl_alpha(JNIEnv* env, jclass cls, jboolean enable) { setGlSt
 static void JNICALL gl_depth(JNIEnv* env, jclass cls, jboolean enable) { setGlState(GL_DEPTH_TEST, enable); }
 static void JNICALL gl_depthMask(JNIEnv* env, jclass cls, jboolean enable) { glDepthMask(enable); }
 static void JNICALL gl_depthFunc(JNIEnv* env, jclass cls, jint func) { glDepthFunc(func); }
+static void JNICALL gl_blendFunc(JNIEnv* env, jclass cls, jint src, jint dst) { glBlendFunc(src, dst); }
+static void JNICALL gl_depthRange(JNIEnv* env, jclass cls, jdouble zNear, jdouble zFar) { glDepthRange(zNear, zFar); }
 static void JNICALL gl_cull(JNIEnv* env, jclass cls, jboolean enable) { setGlState(GL_CULL_FACE, enable); }
 static void JNICALL gl_lighting(JNIEnv* env, jclass cls, jboolean enable) { setGlState(GL_LIGHTING, enable); }
 static void JNICALL gl_texture2d(JNIEnv* env, jclass cls, jboolean enable) { setGlState(GL_TEXTURE_2D, enable); }
@@ -54,8 +62,87 @@ static jint JNICALL gl_getBoundTexture(JNIEnv* env, jclass cls) {
 }
 
 static jint JNICALL gl_loadTexture(JNIEnv* env, jclass cls, jstring path) {
-    // TODO: implement texture loading
-    return 0;
+    if (!path) return 0;
+    const jchar* chars = env->GetStringChars(path, nullptr);
+    const jsize len = env->GetStringLength(path);
+    std::wstring wpath(reinterpret_cast<const wchar_t*>(chars), (size_t)len);
+    env->ReleaseStringChars(path, chars);
+
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, wpath.c_str(), L"rb") != 0 || !f) return 0;
+    std::vector<unsigned char> bytes;
+    fseek(f, 0, SEEK_END);
+    const long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (size > 0 && size < 64 * 1024 * 1024) {
+        bytes.resize((size_t)size);
+        if (fread(bytes.data(), 1, bytes.size(), f) != bytes.size()) bytes.clear();
+    }
+    fclose(f);
+    if (bytes.empty()) return 0;
+
+    int w = 0, h = 0, n = 0;
+    unsigned char* px = stbi_load_from_memory(bytes.data(), (int)bytes.size(), &w, &h, &n, 4);
+    if (!px || w <= 0 || h <= 0) {
+        if (px) stbi_image_free(px);
+        return 0;
+    }
+    GLint prev = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev);
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+    RenderUtils::uploadMipmappedRGBA(px, w, h);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)prev);
+    stbi_image_free(px);
+    return (jint)tex;
+}
+
+static jint JNICALL gl_genList(JNIEnv*, jclass) { return (jint)glGenLists(1); }
+static void JNICALL gl_newList(JNIEnv*, jclass, jint id) { if (id > 0) glNewList((GLuint)id, GL_COMPILE); }
+static void JNICALL gl_endList(JNIEnv*, jclass) { glEndList(); }
+static void JNICALL gl_callList(JNIEnv*, jclass, jint id) { if (id > 0) glCallList((GLuint)id); }
+static void JNICALL gl_deleteList(JNIEnv*, jclass, jint id) { if (id > 0) glDeleteLists((GLuint)id, 1); }
+static void JNICALL gl_deleteTexture(JNIEnv*, jclass, jint id) {
+    GLuint t = (GLuint)id;
+    if (id > 0) glDeleteTextures(1, &t);
+}
+
+static jint uploadTexture(const unsigned char* bytes, size_t len, bool smooth) {
+    int w = 0, h = 0, n = 0;
+    unsigned char* px = stbi_load_from_memory(bytes, (int)len, &w, &h, &n, 4);
+    if (!px || w <= 0 || h <= 0) {
+        if (px) stbi_image_free(px);
+        return 0;
+    }
+    GLint prev = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev);
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+    if (smooth) {
+        RenderUtils::uploadMipmappedRGBA(px, w, h);
+    } else {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    }
+    glBindTexture(GL_TEXTURE_2D, (GLuint)prev);
+    stbi_image_free(px);
+    return (jint)tex;
+}
+
+static jint JNICALL gl_loadTextureBytes(JNIEnv* env, jclass, jbyteArray data, jboolean smooth) {
+    if (!data) return 0;
+    const jsize len = env->GetArrayLength(data);
+    if (len <= 0) return 0;
+    std::vector<unsigned char> buf((size_t)len);
+    env->GetByteArrayRegion(data, 0, len, reinterpret_cast<jbyte*>(buf.data()));
+    return uploadTexture(buf.data(), buf.size(), smooth == JNI_TRUE);
 }
 
 static JNINativeMethod gMethods[] = {
@@ -69,6 +156,8 @@ static JNINativeMethod gMethods[] = {
     {(char*)"depth", (char*)"(Z)V", (void*)gl_depth},
     {(char*)"depthMask", (char*)"(Z)V", (void*)gl_depthMask},
     {(char*)"depthFunc", (char*)"(I)V", (void*)gl_depthFunc},
+    {(char*)"depthRange", (char*)"(DD)V", (void*)gl_depthRange},
+    {(char*)"blendFunc", (char*)"(II)V", (void*)gl_blendFunc},
     {(char*)"cull", (char*)"(Z)V", (void*)gl_cull},
     {(char*)"lighting", (char*)"(Z)V", (void*)gl_lighting},
     {(char*)"texture2d", (char*)"(Z)V", (void*)gl_texture2d},
@@ -87,12 +176,19 @@ static JNINativeMethod gMethods[] = {
     {(char*)"normal", (char*)"(FFF)V", (void*)gl_normal},
     {(char*)"bindTexture", (char*)"(I)V", (void*)gl_bindTexture},
     {(char*)"getBoundTexture", (char*)"()I", (void*)gl_getBoundTexture},
-    {(char*)"loadTexture", (char*)"(Ljava/lang/String;)I", (void*)gl_loadTexture}
+    {(char*)"loadTexture", (char*)"(Ljava/lang/String;)I", (void*)gl_loadTexture},
+    {(char*)"loadTextureBytes", (char*)"([BZ)I", (void*)gl_loadTextureBytes},
+    {(char*)"deleteTexture", (char*)"(I)V", (void*)gl_deleteTexture},
+    {(char*)"genList", (char*)"()I", (void*)gl_genList},
+    {(char*)"newList", (char*)"(I)V", (void*)gl_newList},
+    {(char*)"endList", (char*)"()V", (void*)gl_endList},
+    {(char*)"callList", (char*)"(I)V", (void*)gl_callList},
+    {(char*)"deleteList", (char*)"(I)V", (void*)gl_deleteList}
 };
 
 namespace GLBridge {
     void registerNatives(JNIEnv* env, jclass cls) {
         if (!env || !cls) return;
-        env->RegisterNatives(cls, gMethods, sizeof(gMethods) / sizeof(gMethods[0]));
+        PluginLoader::registerNativesSafe(env, cls, gMethods, (int)(sizeof(gMethods) / sizeof(gMethods[0])), "GL");
     }
 }

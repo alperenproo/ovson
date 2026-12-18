@@ -2,11 +2,13 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include "StatsTracker.internal.h"
+#include "TeamColors.h"
 
 #include "../Chat/ChatSDK.h"
 #include "../Config/Config.h"
 #include "../Java.h"
 #include "../Render/NotificationManager.h"
+#include "../Utils/LobbyDebug.h"
 #include "../Utils/Logger.h"
 #include "../SDK/Minecraft.h"
 #include "../SDK/Player.h"
@@ -101,9 +103,14 @@ void detectBedDestructionFromLine(const std::string &chat) {
 }
 
 void detectPreGameLobby() {
-  JNIEnv *env = lc->getEnv();
-  if (!env || !g_initialized)
+  LobbyDebug::counters().preGameExecuted.fetch_add(1, std::memory_order_relaxed);
+  JNIEnv *env = lc ? lc->getEnv() : nullptr;
+  if (!env || !g_initialized) {
+    LobbyDebug::periodicDiff("pregame.gate", 5000, "PREGAME_GATE",
+                             "EARLY_RETURN: env=%p g_initialized=%d",
+                             (void *)env, g_initialized ? 1 : 0);
     return;
+  }
 
   static ULONGLONG lastNameUpdate = 0;
   ULONGLONG now = GetTickCount64();
@@ -170,60 +177,72 @@ void detectPreGameLobby() {
   if (g_inHypixelGame) {
     if (g_inPreGameLobby) {
       g_inPreGameLobby = false;
+      LobbyDebug::event("PREGAME_STATE_TRANSITION",
+                        "g_inPreGameLobby: 1 -> 0 (forced off because g_inHypixelGame=1)");
       Logger::log(Config::DebugCategory::GameDetection,
                   "Pre-game lobby ended (game started)");
     }
   }
 
   jclass mcCls = lc->GetClass("net.minecraft.client.Minecraft");
-  if (!mcCls)
+  if (!mcCls) {
+    LobbyDebug::periodicDiff("pregame.gate", 5000, "PREGAME_GATE",
+                             "EARLY_RETURN: mcCls is NULL");
     return;
+  }
 
-  jfieldID theMc = env->GetStaticFieldID(mcCls, "theMinecraft",
-                                         "Lnet/minecraft/client/Minecraft;");
+  jfieldID theMc = Remap::staticFieldID(env, mcCls, "theMinecraft", "Lnet/minecraft/client/Minecraft;");
   if (!theMc) {
     if (env->ExceptionCheck())
       env->ExceptionClear();
-    theMc = env->GetStaticFieldID(mcCls, "field_71432_P",
-                                  "Lnet/minecraft/client/Minecraft;");
+    theMc = Remap::staticFieldID(env, mcCls, "field_71432_P", "Lnet/minecraft/client/Minecraft;");
   }
   if (!theMc) {
     if (env->ExceptionCheck())
       env->ExceptionClear();
-    theMc = env->GetStaticFieldID(mcCls, "S", "Lave;");
+    theMc = Remap::staticFieldID(env, mcCls, "S", "Lave;");
   }
   if (!theMc) {
     if (env->ExceptionCheck())
       env->ExceptionClear();
+    LobbyDebug::periodicDiff("pregame.gate", 5000, "PREGAME_GATE",
+                             "EARLY_RETURN: theMc fieldID is NULL");
     return;
   }
 
   jobject mcObj = env->GetStaticObjectField(mcCls, theMc);
-  if (!mcObj)
+  if (!mcObj) {
+    LobbyDebug::periodicDiff("pregame.gate", 5000, "PREGAME_GATE",
+                             "EARLY_RETURN: mcObj is NULL");
     return;
+  }
 
-  jfieldID f_world = env->GetFieldID(
-      mcCls, "theWorld", "Lnet/minecraft/client/multiplayer/WorldClient;");
+  jfieldID f_world = Remap::fieldID(env, mcCls, "theWorld", "Lnet/minecraft/client/multiplayer/WorldClient;");
   if (!f_world) {
     if (env->ExceptionCheck())
       env->ExceptionClear();
-    f_world = env->GetFieldID(mcCls, "field_71441_e",
-                              "Lnet/minecraft/client/multiplayer/WorldClient;");
+    f_world = Remap::fieldID(env, mcCls, "field_71441_e", "Lnet/minecraft/client/multiplayer/WorldClient;");
   }
   if (!f_world) {
     if (env->ExceptionCheck())
       env->ExceptionClear();
-    f_world = env->GetFieldID(mcCls, "f", "Lbdb;");
+    f_world = Remap::fieldID(env, mcCls, "f", "Lbdb;");
   }
   if (!f_world) {
     if (env->ExceptionCheck())
       env->ExceptionClear();
+    LobbyDebug::periodicDiff("pregame.gate", 5000, "PREGAME_GATE",
+                             "EARLY_RETURN: f_world fieldID is NULL");
     env->DeleteLocalRef(mcObj);
     return;
   }
 
   jobject world = env->GetObjectField(mcObj, f_world);
   if (!world) {
+    LobbyDebug::periodicDiff(
+        "pregame.gate", 5000, "PREGAME_GATE",
+        "EARLY_RETURN: world is NULL (inGame=%d preGame=%d replay=%d)",
+        g_inHypixelGame ? 1 : 0, g_inPreGameLobby ? 1 : 0, g_inReplay ? 1 : 0);
     env->DeleteLocalRef(mcObj);
     return;
   }
@@ -231,6 +250,9 @@ void detectPreGameLobby() {
   g_jCache.init(env);
   jmethodID m_getSB = g_jCache.m_getScoreboard;
   if (!m_getSB) {
+    LobbyDebug::periodicDiff("pregame.gate", 5000, "PREGAME_GATE",
+                             "EARLY_RETURN: g_jCache.m_getScoreboard is NULL (jCacheInit=%d)",
+                             g_jCache.initialized ? 1 : 0);
     env->DeleteLocalRef(world);
     env->DeleteLocalRef(mcObj);
     return;
@@ -240,6 +262,8 @@ void detectPreGameLobby() {
   if (env->ExceptionCheck())
     env->ExceptionClear();
   if (!scoreboard) {
+    LobbyDebug::periodicDiff("pregame.gate", 5000, "PREGAME_GATE",
+                             "EARLY_RETURN: scoreboard object is NULL");
     env->DeleteLocalRef(world);
     env->DeleteLocalRef(mcObj);
     return;
@@ -247,6 +271,8 @@ void detectPreGameLobby() {
 
   jmethodID m_getObj = g_jCache.m_getObjectiveInDisplaySlot;
   if (!m_getObj) {
+    LobbyDebug::periodicDiff("pregame.gate", 5000, "PREGAME_GATE",
+                             "EARLY_RETURN: g_jCache.m_getObjectiveInDisplaySlot is NULL");
     env->DeleteLocalRef(scoreboard);
     env->DeleteLocalRef(world);
     env->DeleteLocalRef(mcObj);
@@ -257,6 +283,10 @@ void detectPreGameLobby() {
   if (env->ExceptionCheck())
     env->ExceptionClear();
   if (!sidebarObj) {
+    LobbyDebug::periodicDiff(
+        "pregame.gate", 5000, "PREGAME_GATE",
+        "EARLY_RETURN: sidebarObj (slot 1) is NULL (inGame=%d preGameWas=%d replayWas=%d)",
+        g_inHypixelGame ? 1 : 0, g_inPreGameLobby ? 1 : 0, g_inReplay ? 1 : 0);
     if (Config::isDebugging()) {
       static ULONGLONG lastSbDbg = 0;
       if (now - lastSbDbg > 3000) {
@@ -268,6 +298,8 @@ void detectPreGameLobby() {
     }
     if (g_inPreGameLobby) {
       g_inPreGameLobby = false;
+      LobbyDebug::event("PREGAME_STATE_TRANSITION",
+                        "g_inPreGameLobby: 1 -> 0 (sidebarObj slot 1 became NULL)");
       Logger::log(Config::DebugCategory::GameDetection,
                   "Pre-game lobby ended (no sidebar)");
     }
@@ -276,6 +308,9 @@ void detectPreGameLobby() {
     env->DeleteLocalRef(mcObj);
     return;
   }
+
+  LobbyDebug::periodicDiff("pregame.gate", 15000, "PREGAME_GATE",
+                           "OPEN: world/scoreboard/sidebarObj(slot 1) valid");
 
   static jmethodID s_m_getSorted = nullptr;
   static jmethodID s_m_getPlayerName = nullptr;
@@ -320,7 +355,7 @@ void detectPreGameLobby() {
 
       for (int s = 0; sigs[s] && !s_m_getSorted; s++) {
         for (int n = 0; knownNames[n] && !s_m_getSorted; n++) {
-          s_m_getSorted = env->GetMethodID(sbCls, knownNames[n], sigs[s]);
+          s_m_getSorted = Remap::methodID(env, sbCls, knownNames[n], sigs[s]);
           if (env->ExceptionCheck()) {
             env->ExceptionClear();
             s_m_getSorted = nullptr;
@@ -331,7 +366,7 @@ void detectPreGameLobby() {
       if (!s_m_getSorted) {
         for (char c = 'a'; c <= 'z' && !s_m_getSorted; c++) {
           char name[2] = {c, 0};
-          s_m_getSorted = env->GetMethodID(sbCls, name, dynSig.c_str());
+          s_m_getSorted = Remap::methodID(env, sbCls, name, dynSig.c_str());
           if (env->ExceptionCheck()) {
             env->ExceptionClear();
             s_m_getSorted = nullptr;
@@ -344,7 +379,7 @@ void detectPreGameLobby() {
       const char *scoreNames[] = {"getPlayerName", "func_96653_e", nullptr};
       for (int n = 0; scoreNames[n] && !s_m_getPlayerName; n++) {
         s_m_getPlayerName =
-            env->GetMethodID(scoreCls, scoreNames[n], "()Ljava/lang/String;");
+            Remap::methodID(env, scoreCls, scoreNames[n], "()Ljava/lang/String;");
         if (env->ExceptionCheck()) {
           env->ExceptionClear();
           s_m_getPlayerName = nullptr;
@@ -355,7 +390,7 @@ void detectPreGameLobby() {
         for (char c = 'a'; c <= 'z' && !s_m_getPlayerName; c++) {
           char name[2] = {c, 0};
           s_m_getPlayerName =
-              env->GetMethodID(scoreCls, name, "()Ljava/lang/String;");
+              Remap::methodID(env, scoreCls, name, "()Ljava/lang/String;");
           if (env->ExceptionCheck()) {
             env->ExceptionClear();
             s_m_getPlayerName = nullptr;
@@ -365,6 +400,19 @@ void detectPreGameLobby() {
     }
 
     s_resolved = true;
+    LobbyDebug::event(
+        "PREGAME_JNI_INIT_SCORES",
+        "sbCls=%p scoreCls=%p s_objClassName='%s' s_m_getSorted=%p s_m_getPlayerName=%p",
+        (void *)sbCls, (void *)scoreCls, s_objClassName.c_str(),
+        (void *)s_m_getSorted, (void *)s_m_getPlayerName);
+    if (!s_m_getSorted && sbCls) {
+      LobbyDebug::dumpClassMethods("PreGame::Scoreboard(missing s_m_getSorted)",
+                                   sbCls);
+    }
+    if (!s_m_getPlayerName && scoreCls) {
+      LobbyDebug::dumpClassMethods("PreGame::Score(missing s_m_getPlayerName)",
+                                   scoreCls);
+    }
   }
 
   static jmethodID s_m_getPlayersTeam = nullptr;
@@ -382,7 +430,7 @@ void detectPreGameLobby() {
           "(Ljava/lang/String;)Laul;", "(Ljava/lang/String;)Lauq;", nullptr};
       for (int s = 0; sigs[s] && !s_m_getPlayersTeam; s++) {
         for (int n = 0; names[n] && !s_m_getPlayersTeam; n++) {
-          s_m_getPlayersTeam = env->GetMethodID(sbCls, names[n], sigs[s]);
+          s_m_getPlayersTeam = Remap::methodID(env, sbCls, names[n], sigs[s]);
           if (env->ExceptionCheck()) {
             env->ExceptionClear();
             s_m_getPlayersTeam = nullptr;
@@ -396,12 +444,12 @@ void detectPreGameLobby() {
 
     jclass ptCls = lc->GetClass("net.minecraft.scoreboard.ScorePlayerTeam");
     if (!ptCls) {
-      ptCls = env->FindClass("aul");
+      ptCls = (Remap::active() ? nullptr : env->FindClass("aul"));
       if (env->ExceptionCheck())
         env->ExceptionClear();
     }
     if (!ptCls) {
-      ptCls = env->FindClass("auq");
+      ptCls = (Remap::active() ? nullptr : env->FindClass("auq"));
       if (env->ExceptionCheck())
         env->ExceptionClear();
     }
@@ -413,7 +461,7 @@ void detectPreGameLobby() {
 
       for (int i = 0; prefNames[i] && !s_m_getPrefix; i++) {
         s_m_getPrefix =
-            env->GetMethodID(ptCls, prefNames[i], "()Ljava/lang/String;");
+            Remap::methodID(env, ptCls, prefNames[i], "()Ljava/lang/String;");
         if (env->ExceptionCheck()) {
           env->ExceptionClear();
           s_m_getPrefix = nullptr;
@@ -422,7 +470,7 @@ void detectPreGameLobby() {
 
       for (int i = 0; sufNames[i] && !s_m_getSuffix; i++) {
         s_m_getSuffix =
-            env->GetMethodID(ptCls, sufNames[i], "()Ljava/lang/String;");
+            Remap::methodID(env, ptCls, sufNames[i], "()Ljava/lang/String;");
         if (env->ExceptionCheck()) {
           env->ExceptionClear();
           s_m_getSuffix = nullptr;
@@ -430,10 +478,27 @@ void detectPreGameLobby() {
       }
     }
     s_teamRes = true;
+    LobbyDebug::event(
+        "PREGAME_JNI_INIT_TEAMS",
+        "s_m_getPlayersTeam=%p ptCls=%p s_m_getPrefix=%p s_m_getSuffix=%p",
+        (void *)s_m_getPlayersTeam, (void *)ptCls, (void *)s_m_getPrefix,
+        (void *)s_m_getSuffix);
+    if (!s_m_getPlayersTeam && sbCls) {
+      LobbyDebug::dumpClassMethods(
+          "PreGame::Scoreboard(missing s_m_getPlayersTeam)", sbCls);
+    }
+    if (ptCls && (!s_m_getPrefix || !s_m_getSuffix)) {
+      LobbyDebug::dumpClassMethods(
+          "PreGame::ScorePlayerTeam(missing prefix/suffix)", ptCls);
+    }
   }
 
   bool wasPreGame = g_inPreGameLobby;
   bool foundMap = false, foundPlayers = false, foundMode = false;
+  bool dbgHasScoresCol = false;
+  int dbgLineCount = 0;
+  std::string dbgSidebarCleanSummary;
+  std::string dbgSidebarPartsSummary;
 
   if (s_m_getSorted && s_m_getPlayerName) {
     jobject scoresCollection =
@@ -444,6 +509,7 @@ void detectPreGameLobby() {
     }
 
     if (scoresCollection) {
+      dbgHasScoresCol = true;
       jclass collCls = env->FindClass("java/util/Collection");
       jmethodID m_iterator =
           env->GetMethodID(collCls, "iterator", "()Ljava/util/Iterator;");
@@ -469,6 +535,7 @@ void detectPreGameLobby() {
             if (pnJ) {
               std::string rawLine;
               std::string prefRaw, nameRaw, suffRaw;
+              bool hadTeamObj = false;
 
               const char *pnUtf = env->GetStringUTFChars(pnJ, 0);
               if (pnUtf) {
@@ -483,6 +550,7 @@ void detectPreGameLobby() {
                   env->ExceptionClear();
 
                 if (teamObj) {
+                  hadTeamObj = true;
                   jstring prefJ =
                       (jstring)env->CallObjectMethod(teamObj, s_m_getPrefix);
                   if (env->ExceptionCheck())
@@ -529,6 +597,26 @@ void detectPreGameLobby() {
                 clean += (char)c;
               }
 
+              {
+                char idxTag[24];
+                sprintf_s(idxTag, "[%d]", lineCount);
+                dbgSidebarCleanSummary += idxTag;
+                dbgSidebarCleanSummary += "'";
+                dbgSidebarCleanSummary += LobbyDebug::escape(clean, 100);
+                dbgSidebarCleanSummary += "' ";
+
+                dbgSidebarPartsSummary += idxTag;
+                dbgSidebarPartsSummary += "(t=";
+                dbgSidebarPartsSummary += (hadTeamObj ? "1" : "0");
+                dbgSidebarPartsSummary += ",p='";
+                dbgSidebarPartsSummary += LobbyDebug::escape(prefRaw, 60);
+                dbgSidebarPartsSummary += "',n='";
+                dbgSidebarPartsSummary += LobbyDebug::escape(nameRaw, 60);
+                dbgSidebarPartsSummary += "',s='";
+                dbgSidebarPartsSummary += LobbyDebug::escape(suffRaw, 60);
+                dbgSidebarPartsSummary += "') ";
+              }
+
               Bedwars::Runtime::instance().onScoreboardLine(clean);
 
               if (clean.find("YOU") != std::string::npos) {
@@ -542,7 +630,6 @@ void detectPreGameLobby() {
                       std::string myName = !g_localName.empty() ? g_localName : getRealLocalUsername();
                       if (!myName.empty()) {
                         setTeamColorSticky(myName, t, true);
-                        g_helmetTeamSet.insert(myName);
                       }
                     }
                     break;
@@ -574,6 +661,7 @@ void detectPreGameLobby() {
           }
           lineCount++;
         }
+        dbgLineCount = lineCount;
         if (iter)
           env->DeleteLocalRef(iter);
       }
@@ -587,19 +675,31 @@ void detectPreGameLobby() {
 
   bool wasReplay = g_inReplay;
   bool isReplay = false;
+  std::string dbgTitleRaw = "<null>";
+  std::string dbgTitleClean = "<null>";
 
   static jmethodID s_m_getDisp = nullptr;
+  static bool s_dispLogged = false;
   if (!s_m_getDisp) {
     jclass oCls = env->GetObjectClass(sidebarObj);
     if (oCls) {
-      s_m_getDisp = env->GetMethodID(oCls, "getDisplayName", "()Ljava/lang/String;");
+      s_m_getDisp = Remap::methodID(env, oCls, "getDisplayName", "()Ljava/lang/String;");
       if (!s_m_getDisp) {
         if (env->ExceptionCheck()) env->ExceptionClear();
-        s_m_getDisp = env->GetMethodID(oCls, "func_96678_d", "()Ljava/lang/String;");
+        s_m_getDisp = Remap::methodID(env, oCls, "func_96678_d", "()Ljava/lang/String;");
       }
       if (!s_m_getDisp) {
         if (env->ExceptionCheck()) env->ExceptionClear();
         s_m_getDisp = env->GetMethodID(oCls, "d", "()Ljava/lang/String;");
+      }
+      if (!s_dispLogged) {
+        s_dispLogged = true;
+        LobbyDebug::event("PREGAME_JNI_INIT_DISP", "s_m_getDisp=%p",
+                          (void *)s_m_getDisp);
+        if (!s_m_getDisp) {
+          LobbyDebug::dumpClassMethods(
+              "PreGame::ScoreObjective(missing getDisplayName)", oCls);
+        }
       }
       env->DeleteLocalRef(oCls);
     }
@@ -615,6 +715,7 @@ void detectPreGameLobby() {
       const char* utf = env->GetStringUTFChars(dispJ, 0);
       if (utf) {
         std::string title = utf;
+        dbgTitleRaw = title;
         env->ReleaseStringUTFChars(dispJ, utf);
         std::string cleanTitle;
         for (size_t i = 0; i < title.length(); i++) {
@@ -622,6 +723,7 @@ void detectPreGameLobby() {
           if ((unsigned char)title[i] == 0xA7) { i++; continue; }
           cleanTitle += (char)toupper(title[i]);
         }
+        dbgTitleClean = cleanTitle;
         if (cleanTitle.find("REPLAY") != std::string::npos) {
           isReplay = true;
         }
@@ -630,13 +732,40 @@ void detectPreGameLobby() {
     }
   }
 
-  bool isPreGame = (foundMap && foundPlayers) || (foundMap && foundMode) ||
-                   (foundPlayers && foundMode);
+  bool rawPreGameMatch = (foundMap && foundPlayers) || (foundMap && foundMode) ||
+                         (foundPlayers && foundMode);
+  bool isPreGame = rawPreGameMatch;
 
   if (isReplay || g_inHypixelGame) {
       isPreGame = false;
   }
 
+  {
+    std::string escTitleClean = LobbyDebug::escape(dbgTitleClean, 120);
+    std::string escTitleRaw = LobbyDebug::escape(dbgTitleRaw, 160);
+    char sigBuf[4096];
+    sprintf_s(sigBuf,
+              "pre=%d->%d|rep=%d->%d|inGame=%d|rawMatch=%d(M=%d,P=%d,Md=%d)|"
+              "col=%d|cnt=%d|title=%s|lines=%s",
+              wasPreGame ? 1 : 0, isPreGame ? 1 : 0, wasReplay ? 1 : 0,
+              isReplay ? 1 : 0, g_inHypixelGame ? 1 : 0,
+              rawPreGameMatch ? 1 : 0, foundMap ? 1 : 0, foundPlayers ? 1 : 0,
+              foundMode ? 1 : 0, dbgHasScoresCol ? 1 : 0, dbgLineCount,
+              escTitleClean.c_str(), dbgSidebarCleanSummary.c_str());
+
+    LobbyDebug::stateChangeOrPeriodic(
+        "pregame.scan", std::string(sigBuf), 5000, "PREGAME_SCAN",
+        "RESULT: preGame=%d->%d (rawMatch=%d suppressedByInGame=%d) | "
+        "replay=%d->%d | g_inHypixelGame=%d | flags(Map=%d,Players=%d,Mode=%d) "
+        "| scoresCol=%d lineCount=%d | titleClean='%s' titleRaw='%s' | "
+        "CLEAN_LINES: %s | RAW_PARTS: %s",
+        wasPreGame ? 1 : 0, isPreGame ? 1 : 0, rawPreGameMatch ? 1 : 0,
+        (rawPreGameMatch && g_inHypixelGame) ? 1 : 0, wasReplay ? 1 : 0,
+        isReplay ? 1 : 0, g_inHypixelGame ? 1 : 0, foundMap ? 1 : 0,
+        foundPlayers ? 1 : 0, foundMode ? 1 : 0, dbgHasScoresCol ? 1 : 0,
+        dbgLineCount, escTitleClean.c_str(), escTitleRaw.c_str(),
+        dbgSidebarCleanSummary.c_str(), dbgSidebarPartsSummary.c_str());
+  }
 
   if (Config::isDebugging()) {
     static ULONGLONG lastPreDbg = 0;
@@ -654,6 +783,12 @@ void detectPreGameLobby() {
 
   if (isPreGame && !wasPreGame) {
     g_inPreGameLobby = true;
+    LobbyDebug::event(
+        "PREGAME_STATE_TRANSITION",
+        "g_inPreGameLobby FLIPPED: 0 -> 1 | Map=%d Players=%d Mode=%d | title='%s' | lines=%s",
+        foundMap ? 1 : 0, foundPlayers ? 1 : 0, foundMode ? 1 : 0,
+        LobbyDebug::escape(dbgTitleClean, 120).c_str(),
+        dbgSidebarCleanSummary.c_str());
     clearAllCaches();
 
     Logger::log(Config::DebugCategory::GameDetection,
@@ -662,6 +797,12 @@ void detectPreGameLobby() {
         "System", "Pre-Game Lobby Detected", Render::NotificationType::Success);
   } else if (!isPreGame && wasPreGame) {
     g_inPreGameLobby = false;
+    LobbyDebug::event(
+        "PREGAME_STATE_TRANSITION",
+        "g_inPreGameLobby FLIPPED: 1 -> 0 (inHypixelGame=%d isReplay=%d rawMatch=%d) | title='%s' | lines=%s",
+        g_inHypixelGame ? 1 : 0, isReplay ? 1 : 0, rawPreGameMatch ? 1 : 0,
+        LobbyDebug::escape(dbgTitleClean, 120).c_str(),
+        dbgSidebarCleanSummary.c_str());
     clearAllCaches();
 
     Logger::log(Config::DebugCategory::GameDetection, "Pre-game lobby ended");
@@ -669,6 +810,9 @@ void detectPreGameLobby() {
 
   if (isReplay && !wasReplay) {
     g_inReplay = true;
+    LobbyDebug::event("REPLAY_STATE_TRANSITION",
+                      "g_inReplay FLIPPED: 0 -> 1 | title='%s'",
+                      LobbyDebug::escape(dbgTitleClean, 120).c_str());
     clearAllCaches();
 
     Logger::log(Config::DebugCategory::GameDetection, "Replay DETECTED (scoreboard title REPLAY)");
@@ -676,6 +820,9 @@ void detectPreGameLobby() {
         "System", "Replay Detected", Render::NotificationType::Success);
   } else if (!isReplay && wasReplay) {
     g_inReplay = false;
+    LobbyDebug::event("REPLAY_STATE_TRANSITION",
+                      "g_inReplay FLIPPED: 1 -> 0 | title='%s'",
+                      LobbyDebug::escape(dbgTitleClean, 120).c_str());
     clearAllCaches();
 
     Logger::log(Config::DebugCategory::GameDetection, "Replay ended");

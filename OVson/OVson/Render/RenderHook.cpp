@@ -1,13 +1,18 @@
 #include "RenderHook.h"
 #include "../Config/Config.h"
+#include "FontRenderer.h"
 #include "../Java.h"
 #include "../SDK/McAccess.h"
-#include "../Logic/BedDefense/BedDefenseManager.h"
 #include "../Logic/PacketHook.h"
+#include "../Logic/FpsBoost.h"
 #include "../Logic/StatsTracker.h"
+#include "../Logic/TabNames.h"
 #include "../Utils/Anticheat/AcInternal.h"
 #include "../Utils/Anticheat/Anticheat.h"
+#include "../Utils/GlGuard.h"
+#include "../Utils/LobbyDebug.h"
 #include "../Utils/Logger.h"
+#include "../Utils/Perf.h"
 #include "../Utils/ReplaySpammer.h"
 #include "../Utils/SafeGuard.h"
 #include "../Utils/SensitivityFix.h"
@@ -21,7 +26,7 @@
 #include "../Logic/Bedwars/BedwarsConfig.h"
 #include "../Logic/NickRoll/NickRollRuntime.h"
 #include "../Logic/PreventBowDrop.h"
-#include "DefenseRenderer.h"
+#include "../Logic/Bedwars/ShopClicks.h"
 #include "NameTagRenderer.h"
 #include "NotificationManager.h"
 #include "StatsOverlay.h"
@@ -29,6 +34,7 @@
 #include "../Plugins/PluginLoader.h"
 #include "TechOverlay.h"
 #include "Shader.h"
+#include "MotionBlur.h"
 #include "../Services/IrcService.h"
 #include <cstring>
 #include <fstream>
@@ -57,6 +63,7 @@ static std::atomic<bool> g_tabDown{false};
 template <class Fn>
 static inline void runSubsystem(const char *site, Fn &&body) {
   Watchdog::SubsystemScope _wd(site);
+  Perf::Scope _perf(site);
   SafeGuard::run(site, std::forward<Fn>(body));
 }
 
@@ -78,8 +85,8 @@ static jfieldID g_tabKeyCodeFid = nullptr;
 
 static int getPlayerListVK() {
   static bool s_logged = false;
-  static ULONGLONG s_lastFast = 0;  // throttle for fast GetIntField path
-  static ULONGLONG s_lastSlow = 0;  // throttle for heavy JVMTI discovery path
+  static ULONGLONG s_lastFast = 0;
+  static ULONGLONG s_lastSlow = 0;
 
   ULONGLONG now = GetTickCount64();
   if (now - s_lastFast < 1000) return g_tabVK;
@@ -211,7 +218,7 @@ static int getPlayerListVK() {
   }
   if (!gotCode) {
     if (env->ExceptionCheck()) env->ExceptionClear();
-    jmethodID m_code = lc->GetMethodID(kbCls, "getKeyCode", "()I", "func_151463_i", "", "");
+    jmethodID m_code = lc->GetMethodID(kbCls, "getKeyCode", "()I", "func_151463_i", "i", "");
     if (m_code) { lwjglCode = env->CallIntMethod(kb, m_code); if (env->ExceptionCheck()) env->ExceptionClear(); else gotCode = true; }
   }
   jfieldID f_pressed = lc->FindFieldBySignature(kbCls, "Z");
@@ -458,6 +465,22 @@ bool LoadMinHook() {
 }
 
 static WNDPROC originalWndProc = nullptr;
+static DWORD g_renderThreadId = 0;
+
+static ULONGLONG g_tabHeldAt = 0;
+static int g_framesSinceTab = 1000;
+
+static bool wantBetterTabList() {
+  return Config::isBetterTabModeEnabled() &&
+         (OVson::isInHypixelGame() || OVson::isInReplay()) &&
+         !OVson::isInPreGameLobby() && !OVson::isChatOpen();
+}
+
+static bool wantTabNames() {
+  return Config::isTabEnabled() &&
+         (OVson::isInHypixelGame() || OVson::isInReplay()) &&
+         !wantBetterTabList() && !OVson::isChatOpen();
+}
 static HWND g_gameHwnd = nullptr;
 
 LRESULT CALLBACK hookedWndProc(HWND hwnd, UINT uMsg, WPARAM wParam,
@@ -476,6 +499,11 @@ LRESULT CALLBACK hookedWndProc(HWND hwnd, UINT uMsg, WPARAM wParam,
   bool consume = false;
   SafeGuard::run("hookedWndProc/decision", [&]() {
     if (BetterTab::isResizeMode()) {
+      if ((uMsg == WM_KEYDOWN || uMsg == WM_CHAR || uMsg == WM_KEYUP) &&
+          BetterTab::handleKey(uMsg, (unsigned long long)wParam)) {
+        consume = true;
+        return;
+      }
       if (uMsg == WM_LBUTTONDOWN) {
         POINT pt = { (short)LOWORD(lParam), (short)HIWORD(lParam) };
         BetterTab::handleMouseClick(0, 1, pt.x, pt.y);
@@ -537,11 +565,16 @@ LRESULT CALLBACK hookedWndProc(HWND hwnd, UINT uMsg, WPARAM wParam,
     }
 
     if (uMsg == WM_KEYDOWN && (int)wParam == g_tabVK) {
-      if (Config::isBetterTabModeEnabled() &&
-          (OVson::isInHypixelGame() || OVson::isInReplay()) &&
-          !OVson::isInPreGameLobby() && !OVson::isChatOpen()) {
+      if (wantBetterTabList()) {
         consume = true;
         return;
+      }
+      const bool firstPress = (lParam & 0x40000000) == 0;
+      if (firstPress && GetCurrentThreadId() == g_renderThreadId && wantTabNames()) {
+        g_tabHeldAt = GetTickCount64();
+        g_framesSinceTab = 0;
+        OVson::TabNames::setShown(true);
+        SafeGuard::run("TabNames::fillNow", []() { OVson::TabNames::fillNow(); });
       }
     }
 
@@ -555,10 +588,15 @@ LRESULT CALLBACK hookedWndProc(HWND hwnd, UINT uMsg, WPARAM wParam,
     }
 
     if (PluginLoader::hasPlugins()) {
-      if (uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN) {
-        EventDispatcher::postKeyEvent("", (int)wParam, true, false);
-      } else if (uMsg == WM_KEYUP || uMsg == WM_SYSKEYUP) {
-        EventDispatcher::postKeyEvent("", (int)wParam, false, false);
+      if (uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN || uMsg == WM_KEYUP || uMsg == WM_SYSKEYUP) {
+        const bool down = (uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN);
+        char keyName[64] = {0};
+        GetKeyNameTextA((LONG)lParam, keyName, sizeof(keyName));
+        EventDispatcher::postKeyEvent(keyName, (int)wParam, down, Render::ClickGUI::isOpen());
+      } else if (uMsg == WM_CHAR) {
+        if (EventDispatcher::postKeyPressEvent((wchar_t)wParam, (int)((lParam >> 16) & 0xFF))) {
+          consume = true;
+        }
       } else if (uMsg >= WM_MOUSEFIRST && uMsg <= WM_MOUSELAST) {
         int button = -1;
         bool pressed = false;
@@ -586,12 +624,15 @@ LRESULT CALLBACK hookedWndProc(HWND hwnd, UINT uMsg, WPARAM wParam,
     return 0;
   }
 
+  OVson::Bedwars::ShopClicks::translate(uMsg, wParam);
   return CallWindowProc(originalWndProc, hwnd, uMsg, wParam, lParam);
 }
 
 static void renderOverlayWorkBody(HDC hdc) {
+  FontRenderer::setFace(Config::getUiFont());  // cheap when unchanged
   static int frameCount = 0;
   frameCount++;
+  g_renderThreadId = GetCurrentThreadId();
 
   g_frameDelta = TimeUtil::getDelta();
 
@@ -623,180 +664,25 @@ static void renderOverlayWorkBody(HDC hdc) {
     writeDebugLog(buf);
   }
 
-  static Shader g_vectorBlurShader;
-  static bool g_vectorBlurInit = false;
-  if (!g_vectorBlurInit) {
-    const char* const VECTOR_BLUR_FRAGMENT_SHADER = 
-#include "../ClickGUI/Shaders/vector_blur_frag.glsl"
-    ;
-    const char* const VECTOR_BLUR_VERTEX_SHADER = 
-#include "../ClickGUI/Shaders/vector_blur_vert.glsl"
-    ;
-    if (g_vectorBlurShader.compile(VECTOR_BLUR_VERTEX_SHADER, VECTOR_BLUR_FRAGMENT_SHADER)) {
-      writeDebugLog("Vector blur shader compiled successfully");
-    } else {
-      writeDebugLog("Failed to compile vector blur shader");
-    }
-    g_vectorBlurInit = true;
-  }
-
-
-  if (Config::isMotionBlurEnabled() && !OVson::isChatOpen() && g_vectorBlurShader.getProgramId() != 0) {
-    float amount = Config::getMotionBlurAmount(); // 0.0 to 1.0
-    if (amount > 0.01f) {
-      static float lastYaw = 0.0f;
-      static float lastPitch = 0.0f;
-      float currentYaw = 0.0f;
-      float currentPitch = 0.0f;
-      
-      bool hasRot = false;
-      SafeGuard::run("VectorBlurRot", [&]() {
-        if (lc) {
-          JNIEnv* env = lc->getEnv();
-          if (env) {
-            jclass mcCls = lc->GetClass("net.minecraft.client.Minecraft");
-            if (mcCls) {
-              jobject mc = lc->GetStaticObjectField(mcCls, "theMinecraft", "Lnet/minecraft/client/Minecraft;", "field_71432_P", "S", "Lave;");
-              if (mc) {
-                jobject currentScreen = lc->GetObjectField(mc, "currentScreen", "Lnet/minecraft/client/gui/GuiScreen;", "field_71462_r", "m", "Laxu;");
-                if (currentScreen) {
-                  env->DeleteLocalRef(currentScreen);
-                  env->DeleteLocalRef(mc);
-                  return;
-                }
-                jobject player = lc->GetObjectField(mc, "thePlayer", "Lnet/minecraft/client/entity/EntityPlayerSP;", "field_71439_g", "h", "Lbew;");
-                if (player) {
-                  jclass entityCls = lc->GetClass("net.minecraft.entity.Entity");
-                  if (entityCls) {
-                    jfieldID yawFid = lc->GetFieldID(entityCls, "rotationYaw", "F", "field_70177_z", "y", "F");
-                    if (yawFid) currentYaw = env->GetFloatField(player, yawFid);
-                    
-                    jfieldID pitchFid = lc->GetFieldID(entityCls, "rotationPitch", "F", "field_70125_A", "z", "F");
-                    if (pitchFid) currentPitch = env->GetFloatField(player, pitchFid);
-                    
-                    hasRot = true;
-                  }
-                  env->DeleteLocalRef(player);
-                }
-                env->DeleteLocalRef(mc);
-              }
-            }
-          }
-        }
-      });
-      
-
-      
-      if (hasRot) {
-        float deltaYaw = currentYaw - lastYaw;
-        float deltaPitch = currentPitch - lastPitch;
-        
-        while (deltaYaw > 180.0f) deltaYaw -= 360.0f;
-        while (deltaYaw < -180.0f) deltaYaw += 360.0f;
-        
-        lastYaw = currentYaw;
-        lastPitch = currentPitch;
-        
-        if (std::abs(deltaYaw) > 0.05f || std::abs(deltaPitch) > 0.05f) {
-          GLint viewport[4];
-          glGetIntegerv(GL_VIEWPORT, viewport);
-          int sw = viewport[2];
-          int sh = viewport[3];
-
-          static GLuint g_blurTex = 0;
-          static int    g_blurTexW = 0;
-          static int    g_blurTexH = 0;
-
-          if (sw > 0 && sh > 0) {
-            if (!g_blurTex || g_blurTexW != sw || g_blurTexH != sh) {
-              if (g_blurTex) glDeleteTextures(1, &g_blurTex);
-              glGenTextures(1, &g_blurTex);
-              glBindTexture(GL_TEXTURE_2D, g_blurTex);
-              glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, sw, sh, 0,
-                           GL_RGB, GL_UNSIGNED_BYTE, nullptr);
-              glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-              glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-              glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
-              glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
-              g_blurTexW = sw;
-              g_blurTexH = sh;
-            }
-
-            glBindTexture(GL_TEXTURE_2D, g_blurTex);
-            glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, sw, sh);
-
-            glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT |
-                         GL_DEPTH_BUFFER_BIT | GL_TEXTURE_BIT |
-                         GL_TRANSFORM_BIT);
-            glDisable(GL_LIGHTING);
-            glDisable(GL_DEPTH_TEST);
-            glDepthMask(GL_FALSE);
-            glDisable(GL_CULL_FACE);
-            glDisable(GL_FOG);
-            glDisable(GL_BLEND);
-
-            glMatrixMode(GL_PROJECTION);
-            glPushMatrix();
-            glLoadIdentity();
-            glOrtho(0, sw, 0, sh, -1, 1);
-            glMatrixMode(GL_MODELVIEW);
-            glPushMatrix();
-            glLoadIdentity();
-
-            glEnable(GL_TEXTURE_2D);
-            glBindTexture(GL_TEXTURE_2D, g_blurTex);
-
-            g_vectorBlurShader.use();
-            g_vectorBlurShader.setUniform1i("u_texture", 0);
-            
-            float velX = -(deltaYaw / 90.0f) * amount * 2.5f;
-            float velY = (deltaPitch / 90.0f) * amount * 2.5f;
-            
-            g_vectorBlurShader.setUniform2f("u_velocity", velX, velY);
-            
-            glColor4f(1, 1, 1, 1);
-            glBegin(GL_QUADS);
-            glTexCoord2f(0, 0); glVertex2f(0,  0);
-            glTexCoord2f(1, 0); glVertex2f((float)sw, 0);
-            glTexCoord2f(1, 1); glVertex2f((float)sw, (float)sh);
-            glTexCoord2f(0, 1); glVertex2f(0, (float)sh);
-            glEnd();
-            
-            g_vectorBlurShader.unuse();
-
-            glBindTexture(GL_TEXTURE_2D, 0);
-            glMatrixMode(GL_PROJECTION);
-            glPopMatrix();
-            glMatrixMode(GL_MODELVIEW);
-            glPopMatrix();
-            glDepthMask(GL_TRUE);
-            glPopAttrib();
-          }
-        }
-      }
-    }
-  }
+  runSubsystem("MotionBlur::render", []() { MotionBlur::render(); });
 
   runSubsystem("StatsOverlay::render", [hdc]() {
+    GlGuard::GlTextureGuard _gTex;
     StatsOverlay::render((void *)hdc);
   });
 
-  runSubsystem("DefenseRenderer::render", [hdc]() {
-    BedDefense::DefenseRenderer::getInstance()->render((void *)hdc, 0.0);
-  });
-
-  runSubsystem("NameTagRenderer::render", [hdc]() {
-    OVson::NameTagRenderer::getInstance()->render((void *)hdc, 0.0);
-  });
+  runSubsystem("NameTagRenderer::tick", []() { OVson::NameTagRenderer::tick(); });
 
   if (Config::isNotificationsEnabled()) {
     runSubsystem("NotificationManager::render", [hdc]() {
+      GlGuard::GlTextureGuard _gTex;
       Render::NotificationManager::getInstance()->render(hdc);
     });
   }
 
   if (Config::isTechEnabled()) {
     runSubsystem("TechOverlay::render", [hdc]() {
+      GlGuard::GlTextureGuard _gTex;
       GLint vp[4];
       glGetIntegerv(GL_VIEWPORT, vp);
       Render::TechOverlay::render(hdc, vp[2], vp[3]);
@@ -810,16 +696,54 @@ static void renderOverlayWorkBody(HDC hdc) {
   bool wantBetterTab = false;
   bool physicalTab = false;
   runSubsystem("BetterTab/state", [&]() {
-    wantBetterTab = Config::isBetterTabModeEnabled() &&
-                    (OVson::isInHypixelGame() || OVson::isInReplay()) &&
-                    !OVson::isInPreGameLobby() && !OVson::isChatOpen();
+    wantBetterTab = wantBetterTabList();
     HWND hwnd = WindowFromDC((HDC)hdc);
     int tabVK = getPlayerListVK();
-    if (hwnd && GetForegroundWindow() != hwnd) {
+    bool isFg = (!hwnd || GetForegroundWindow() == hwnd);
+    if (!isFg) {
       physicalTab = false;
     } else {
       physicalTab = (GetAsyncKeyState(tabVK) & 0x8000) != 0;
     }
+
+    const ULONGLONG tabNow = GetTickCount64();
+    if (physicalTab) {
+      g_tabHeldAt = tabNow;
+      g_framesSinceTab = 0;
+    } else if (g_framesSinceTab < 1000) {
+      ++g_framesSinceTab;
+    }
+    const bool tabOnScreen = physicalTab || g_framesSinceTab <= 3 ||
+                             (g_framesSinceTab < 1000 && tabNow - g_tabHeldAt < 250);
+    const bool showTabNames = tabOnScreen && wantTabNames();
+    const bool tabNamesOpened = showTabNames && !OVson::TabNames::isShown();
+    OVson::TabNames::setShown(showTabNames);
+    if (tabNamesOpened) OVson::TabNames::fillNow();
+    if (!showTabNames) OVson::TabNames::restoreAll(lc ? lc->getEnv() : nullptr);
+
+#if OVSON_LOBBY_DEBUG
+    {
+      bool cfgBt = Config::isBetterTabModeEnabled();
+      bool cfgTab = Config::isTabEnabled();
+      bool stGame = OVson::isInHypixelGame();
+      bool stReplay = OVson::isInReplay();
+      bool stPreGame = OVson::isInPreGameLobby();
+      bool stChat = OVson::isChatOpen();
+      char btSig[256];
+      sprintf_s(btSig, "want=%d|bt=%d|tab=%d|g=%d|r=%d|p=%d|c=%d|phys=%d|vk=%d",
+                wantBetterTab ? 1 : 0, cfgBt ? 1 : 0, cfgTab ? 1 : 0,
+                stGame ? 1 : 0, stReplay ? 1 : 0, stPreGame ? 1 : 0,
+                stChat ? 1 : 0, physicalTab ? 1 : 0, tabVK);
+      OVson::LobbyDebug::stateChangeOrPeriodic(
+          "render.bettertab", std::string(btSig), 10000, "RENDER_BETTERTAB",
+          "wantBetterTab=%d | BetterTabCfg=%d TabStatsCfg=%d | inGame=%d "
+          "inReplay=%d inPreGame=%d chatOpen=%d | physicalTab=%d tabVK=0x%X "
+          "isForeground=%d",
+          wantBetterTab ? 1 : 0, cfgBt ? 1 : 0, cfgTab ? 1 : 0, stGame ? 1 : 0,
+          stReplay ? 1 : 0, stPreGame ? 1 : 0, stChat ? 1 : 0,
+          physicalTab ? 1 : 0, (unsigned int)tabVK, isFg ? 1 : 0);
+    }
+#endif
 
     static bool wasWantBetterTab = false;
     if (wantBetterTab != wasWantBetterTab) {
@@ -844,10 +768,6 @@ static void renderOverlayWorkBody(HDC hdc) {
       BetterTab::render((void *)hdc);
     });
   }
-
-  runSubsystem("BedDefenseManager::tick", []() {
-    BedDefense::BedDefenseManager::getInstance()->tick();
-  });
 
   runSubsystem("Anticheat::tickFromRenderThread", []() {
     Anticheat::tickFromRenderThread();
@@ -925,6 +845,7 @@ static void renderOverlayWorkBody(HDC hdc) {
 
   if (Config::isMediaOverlayEnabled()) {
     runSubsystem("MediaOverlay::render", [hdc]() {
+      GlGuard::GlTextureGuard _gTex;
       GLint vp[4]{};
       glGetIntegerv(GL_VIEWPORT, vp);
       Render::MediaOverlay::render(hdc, vp[2], vp[3]);
@@ -933,20 +854,24 @@ static void renderOverlayWorkBody(HDC hdc) {
 
   if (OVson::Bedwars::Configuration::isMasterEnabled() && !OVson::isInPreGameLobby() && OVson::isInHypixelGame()) {
     runSubsystem("BedwarsOverlay::render", [hdc]() {
+      GlGuard::GlTextureGuard _gTex;
       GLint vp[4];
       glGetIntegerv(GL_VIEWPORT, vp);
       Render::BedwarsOverlay::render(hdc, vp[2], vp[3]);
     });
   }
   
+  runSubsystem("FpsBoost::tick", []() { FpsBoost::tick(); });
+
   if (PluginLoader::hasPlugins()) {
-    runSubsystem("EventDispatcher::postRender2DEvent", []() {
-      EventDispatcher::postRender2DEvent(1.0f);
-      EventDispatcher::postTickEvent();
+    runSubsystem("EventDispatcher::runFrame", []() {
+      GlGuard::GlTextureGuard _gTex;
+      EventDispatcher::runFrame();
     });
   }
 
   runSubsystem("ClickGUI::render", [hdc]() {
+    GlGuard::GlTextureGuard _gTex;
     if (Render::ClickGUI::isOpen()) {
       FocusFix::setIngameFocus(false);
     }
@@ -979,18 +904,30 @@ BOOL WINAPI hookedSwapBuffers(HDC hdc) {
     s_glExtInitialized = true;
   }
 
+  if (SafeGuard::jvmGlobalFaulted().load(std::memory_order_relaxed)) {
+    return originalSwapBuffers(hdc);
+  }
+
   JNIEnv *env = (lc ? lc->getEnv() : nullptr);
   bool framePushed = false;
   if (env && env->PushLocalFrame(256) == 0) {
     framePushed = true;
   }
 
+  const long long perfFrameStart = Perf::now();
   SafeGuard::run("hookedSwapBuffers", [hdc]() { renderOverlayWorkBody(hdc); });
-  SafeGuard::run("PacketHook", []() { PacketHook::update(); });
+  if (!SafeGuard::jvmThreadFaulted() &&
+      !SafeGuard::jvmGlobalFaulted().load(std::memory_order_relaxed)) {
+    {
+      Perf::Scope _perf("PacketHook::update");
+      SafeGuard::run("PacketHook", []() { PacketHook::update(); });
+    }
 
-  if (framePushed) {
-    env->PopLocalFrame(nullptr);
+    if (framePushed) {
+      env->PopLocalFrame(nullptr);
+    }
   }
+  Perf::endFrame(Perf::toUs(Perf::now() - perfFrameStart));
 
   return originalSwapBuffers(hdc);
 }

@@ -24,6 +24,8 @@ struct Snapshot {
   std::int64_t durationMs = 0;
   std::uint64_t sampledAtMs = 0;
   std::uint64_t artworkVersion = 0;
+  bool hasVolume = false;
+  float volume = 1.0f;  // 0..1
 };
 
 struct Artwork {
@@ -46,5 +48,6 @@ void togglePlayPause();
 void toggleShuffle();
 void cycleRepeat();
 void seekTo(std::int64_t positionMs);
+void setVolume(float volume01);  // playing app's mixer volume
 
 } // namespace OVson::Media

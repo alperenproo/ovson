@@ -10,6 +10,10 @@ float       s_animAlpha = 0.0f;
 float       s_targetAlpha = 0.0f;
 float       s_openingScale = 0.95f;
 
+float g_perfFps = 0.0f;
+float g_perfGuiMs = 0.0f;
+float g_perfGuiCpuMs = 0.0f;
+
 int   s_activeTab = 0;
 int   s_targetTab = 0;
 float s_tabIndicatorY = 80.0f;
@@ -30,6 +34,7 @@ std::string s_auroraApiKeyInput;
 std::string s_prefixInput = ".";
 std::string s_muteTagPlayerInput;
 std::string s_nickRollTargetInput;
+std::string s_profileNameInput;
 
 bool s_typingSearch = false;
 bool s_typingModuleSearch = false;
@@ -41,6 +46,8 @@ bool s_typingAuroraApiKey = false;
 bool s_typingPrefix = false;
 bool s_typingMuteTagPlayer = false;
 bool s_typingNickRollTarget = false;
+bool s_typingProfileName = false;
+bool s_inputSelected = false;
 bool s_waitingForNickRollKey = false;
 
 float s_scrollOffset = 0.0f;
@@ -102,6 +109,11 @@ std::vector<uint8_t>                   s_skinPendingData;
 int                                    s_skinPendingW = 0;
 int                                    s_skinPendingH = 0;
 std::atomic<bool>                      s_skinPendingReady{false};
+GLuint                                 s_lookupCapeTexId = 0;
+std::vector<uint8_t>                   s_capePendingData;
+int                                    s_capePendingW = 0;
+int                                    s_capePendingH = 0;
+std::atomic<bool>                      s_capePendingReady{false};
 GLuint                                 s_lookupHeadTexId = 0;
 std::vector<uint8_t>                   s_headPendingData;
 int                                    s_headPendingW = 0;
@@ -117,6 +129,8 @@ float s_dragOffsetX = 0.0f;
 float s_dragOffsetY = 0.0f;
 bool  s_waitingForKey = false;
 bool  s_waitingForUninjectKey = false;
+void *s_waitingPluginKeybind = nullptr;
+void *s_openPluginColor = nullptr;
 
 SwitchAnim s_switches[50];
 

@@ -18,7 +18,7 @@ static void initFields(JNIEnv* env) {
     s_f_nextStepDistance = lc->GetFieldID(entCls, "nextStepDistance", "I", "field_70150_b", "h");
     s_f_distanceWalked = lc->GetFieldID(entCls, "distanceWalkedOnStepModified", "F", "field_82151_R", "N");
     if (!s_f_distanceWalked) {
-        s_f_distanceWalked = lc->GetFieldID(entCls, "distanceWalkedOnStepModified", "F", "field_82151_R", "M");
+        s_f_distanceWalked = lc->GetFieldID(entCls, "distanceWalkedOnStepModified", "F", "field_82151_R", "N");
     }
     s_fieldsInited = true;
     FootstepDebug::log("Footstep fields initialized: nextStepDistance=%p, distanceWalkedOnStepModified=%p",

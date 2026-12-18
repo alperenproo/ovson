@@ -164,7 +164,8 @@ bool Http::get(const std::string &url, std::string &responseBody,
 }
 
 bool Http::postJson(const std::string &url, const std::string &jsonBody,
-                    std::string &responseBody) {
+                    std::string &responseBody, DWORD *outStatusCode, bool verifyTls) {
+  if (outStatusCode) *outStatusCode = 0;
   std::wstring host, path;
   INTERNET_PORT port;
   bool https;
@@ -220,12 +221,14 @@ bool Http::postJson(const std::string &url, const std::string &jsonBody,
                            WINHTTP_ADDREQ_FLAG_ADD |
                                WINHTTP_ADDREQ_FLAG_REPLACE);
 
-  DWORD securityFlags = SECURITY_FLAG_IGNORE_UNKNOWN_CA |
-                        SECURITY_FLAG_IGNORE_CERT_DATE_INVALID |
-                        SECURITY_FLAG_IGNORE_CERT_CN_INVALID |
-                        SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE;
-  WinHttpSetOption(hRequest, WINHTTP_OPTION_SECURITY_FLAGS, &securityFlags,
-                   sizeof(securityFlags));
+  if (!verifyTls) {
+    DWORD securityFlags = SECURITY_FLAG_IGNORE_UNKNOWN_CA |
+                          SECURITY_FLAG_IGNORE_CERT_DATE_INVALID |
+                          SECURITY_FLAG_IGNORE_CERT_CN_INVALID |
+                          SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE;
+    WinHttpSetOption(hRequest, WINHTTP_OPTION_SECURITY_FLAGS, &securityFlags,
+                     sizeof(securityFlags));
+  }
   WinHttpSetOption(hRequest, WINHTTP_OPTION_CLIENT_CERT_CONTEXT,
                    WINHTTP_NO_CLIENT_CERT_CONTEXT, 0);
 
@@ -246,6 +249,7 @@ bool Http::postJson(const std::string &url, const std::string &jsonBody,
   WinHttpQueryHeaders(
       hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
       WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &len, WINHTTP_NO_HEADER_INDEX);
+  if (outStatusCode) *outStatusCode = statusCode;
 
   responseBody.clear();
   for (;;) {

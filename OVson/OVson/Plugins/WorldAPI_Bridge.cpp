@@ -1,5 +1,7 @@
 #include "WorldAPI_Bridge.h"
+#include "../Logic/TeamColors.h"
 #include "../Java.h"
+#include "PluginLoader.h"
 #include "../Logic/StatsTracker.internal.h"
 #include <map>
 #include <vector>
@@ -38,158 +40,6 @@ namespace WorldAPIBridge {
         return world;
     }
 
-    jboolean JNICALL exists(JNIEnv* env, jobject obj) {
-        jobject world = getWorld(env);
-        if (world) {
-            env->DeleteLocalRef(world);
-            return JNI_TRUE;
-        }
-        return JNI_FALSE;
-    }
-
-    jint JNICALL getDimension(JNIEnv* env, jobject obj) {
-        return 0; // STUB
-    }
-
-    jlong JNICALL getWorldTime(JNIEnv* env, jobject obj) {
-        jobject world = getWorld(env);
-        if (!world) return 0;
-        jclass worldCls = env->GetObjectClass(world);
-        jmethodID m = lc->GetMethodID(worldCls, "getWorldTime", "()J", "func_72820_D", "K");
-        jlong val = m ? env->CallLongMethod(world, m) : 0;
-        env->DeleteLocalRef(worldCls);
-        env->DeleteLocalRef(world);
-        return val;
-    }
-
-    jlong JNICALL getTotalWorldTime(JNIEnv* env, jobject obj) {
-        jobject world = getWorld(env);
-        if (!world) return 0;
-        jclass worldCls = env->GetObjectClass(world);
-        jmethodID m = lc->GetMethodID(worldCls, "getTotalWorldTime", "()J", "func_82737_E", "J");
-        jlong val = m ? env->CallLongMethod(world, m) : 0;
-        env->DeleteLocalRef(worldCls);
-        env->DeleteLocalRef(world);
-        return val;
-    }
-
-    jboolean JNICALL isRaining(JNIEnv* env, jobject obj) {
-        jobject world = getWorld(env);
-        if (!world) return JNI_FALSE;
-        jclass worldCls = env->GetObjectClass(world);
-        jmethodID m = lc->GetMethodID(worldCls, "isRaining", "()Z", "func_72911_I", "P");
-        jboolean val = m ? env->CallBooleanMethod(world, m) : JNI_FALSE;
-        env->DeleteLocalRef(worldCls);
-        env->DeleteLocalRef(world);
-        return val;
-    }
-
-    jboolean JNICALL isThundering(JNIEnv* env, jobject obj) {
-        jobject world = getWorld(env);
-        if (!world) return JNI_FALSE;
-        jclass worldCls = env->GetObjectClass(world);
-        jmethodID m = lc->GetMethodID(worldCls, "isThundering", "()Z", "func_72896_J", "Q");
-        jboolean val = m ? env->CallBooleanMethod(world, m) : JNI_FALSE;
-        env->DeleteLocalRef(worldCls);
-        env->DeleteLocalRef(world);
-        return val;
-    }
-
-    jfloat JNICALL getSunAngle(JNIEnv* env, jobject obj) {
-        return 0.0f; // STUB
-    }
-
-    jint JNICALL getDifficulty(JNIEnv* env, jobject obj) {
-        return 0; // STUB
-    }
-
-    jobject JNICALL getEntities(JNIEnv* env, jobject obj) {
-        jclass arrayListClass = env->FindClass("java/util/ArrayList");
-        jmethodID init = env->GetMethodID(arrayListClass, "<init>", "()V");
-        jobject list = env->NewObject(arrayListClass, init);
-        env->DeleteLocalRef(arrayListClass);
-        return list;
-    }
-
-    jobject JNICALL getPlayerEntities(JNIEnv* env, jobject obj) {
-        jclass arrayListClass = env->FindClass("java/util/ArrayList");
-        jmethodID init = env->GetMethodID(arrayListClass, "<init>", "()V");
-        jobject list = env->NewObject(arrayListClass, init);
-        env->DeleteLocalRef(arrayListClass);
-        return list;
-    }
-
-    jobject JNICALL getEntityById(JNIEnv* env, jobject obj, jint id) {
-        return nullptr; // STUB
-    }
-
-    jboolean JNICALL isValidEntity(JNIEnv* env, jobject obj, jobject entity) {
-        return JNI_FALSE; // STUB
-    }
-
-    jobject JNICALL getEntitiesInRadius(JNIEnv* env, jobject obj, jobject vec3, jdouble radius) {
-        jclass arrayListClass = env->FindClass("java/util/ArrayList");
-        jmethodID init = env->GetMethodID(arrayListClass, "<init>", "()V");
-        jobject list = env->NewObject(arrayListClass, init);
-        env->DeleteLocalRef(arrayListClass);
-        return list;
-    }
-
-    jobject JNICALL getEntitiesByType(JNIEnv* env, jobject obj, jstring type) {
-        jclass arrayListClass = env->FindClass("java/util/ArrayList");
-        jmethodID init = env->GetMethodID(arrayListClass, "<init>", "()V");
-        jobject list = env->NewObject(arrayListClass, init);
-        env->DeleteLocalRef(arrayListClass);
-        return list;
-    }
-
-    jobject JNICALL getClosestEntity(JNIEnv* env, jobject obj, jdouble distance) {
-        return nullptr; // STUB
-    }
-
-    jobject JNICALL getClosestPlayer(JNIEnv* env, jobject obj, jdouble distance) {
-        return nullptr; // STUB
-    }
-
-    jint JNICALL getBlockIdAt(JNIEnv* env, jobject obj, jint x, jint y, jint z) {
-        return 0; // STUB
-    }
-
-    jint JNICALL getLightLevelAt(JNIEnv* env, jobject obj, jint x, jint y, jint z) {
-        return 15; // STUB
-    }
-
-    jboolean JNICALL isBlockSolid(JNIEnv* env, jobject obj, jint x, jint y, jint z) {
-        return JNI_TRUE; // STUB
-    }
-
-    jboolean JNICALL canSeeBlock(JNIEnv* env, jobject obj, jobject vec1, jobject vec2) {
-        return JNI_TRUE; // STUB
-    }
-
-    jobject JNICALL getTileEntities(JNIEnv* env, jobject obj) {
-        jclass arrayListClass = env->FindClass("java/util/ArrayList");
-        jmethodID init = env->GetMethodID(arrayListClass, "<init>", "()V");
-        jobject list = env->NewObject(arrayListClass, init);
-        env->DeleteLocalRef(arrayListClass);
-        return list;
-    }
-
-    jobject JNICALL getNetworkPlayers(JNIEnv* env, jobject obj) {
-        jclass arrayListClass = env->FindClass("java/util/ArrayList");
-        jmethodID init = env->GetMethodID(arrayListClass, "<init>", "()V");
-        jobject list = env->NewObject(arrayListClass, init);
-        env->DeleteLocalRef(arrayListClass);
-        return list;
-    }
-
-    jstring JNICALL getTabHeader(JNIEnv* env, jobject obj) {
-        return env->NewStringUTF(""); // STUB
-    }
-
-    jstring JNICALL getTabFooter(JNIEnv* env, jobject obj) {
-        return env->NewStringUTF(""); // STUB
-    }
 
     jobject JNICALL getTeams(JNIEnv* env, jobject obj) {
         jclass mapClass = env->FindClass("java/util/HashMap");
@@ -206,8 +56,7 @@ namespace WorldAPIBridge {
 
         std::map<std::string, std::vector<std::string>> teamGroups;
         {
-            std::lock_guard<std::recursive_mutex> lock(OVson::g_statsMutex);
-            for (const auto& kv : OVson::g_playerTeamColor) {
+            for (const auto& kv : OVson::teamColors().snapshot()) {
                 if (!kv.second.empty() && !kv.first.empty()) {
                     teamGroups[kv.second].push_back(kv.first);
                 }
@@ -297,7 +146,7 @@ namespace WorldAPIBridge {
             
             jclass teamCls = lc->GetClass("net.minecraft.scoreboard.ScorePlayerTeam");
             jmethodID getPlayersTeamM = lc->GetMethodID(sbCls, "getPlayersTeam", "(Ljava/lang/String;)Lnet/minecraft/scoreboard/ScorePlayerTeam;", "func_96509_i", "h", "(Ljava/lang/String;)Laul;");
-            jmethodID formatNameM = teamCls ? lc->GetStaticMethodID(teamCls, "formatPlayerName", "(Lnet/minecraft/scoreboard/Team;Ljava/lang/String;)Ljava/lang/String;", "func_96667_a", "a", "(Laum;Ljava/lang/String;)Ljava/lang/String;") : nullptr;
+            jmethodID formatNameM = teamCls ? lc->GetStaticMethodID(teamCls, "formatPlayerName", "(Lnet/minecraft/scoreboard/Team;Ljava/lang/String;)Ljava/lang/String;", "func_96667_a", "a", "(Lauq;Ljava/lang/String;)Ljava/lang/String;") : nullptr;
 
             for (int i = 0; i < len; i++) {
                 jobject scoreItem = env->GetObjectArrayElement(arr, i);
@@ -328,108 +177,13 @@ namespace WorldAPIBridge {
         return list;
     }
 
-    void JNICALL playSound(JNIEnv* env, jobject obj, jstring sound, jfloat volume, jfloat pitch, jdouble x, jdouble y, jdouble z) {
-        if (!sound) return;
-
-        if (x == 0 && y == 0 && z == 0) {
-            jobject player = getPlayer(env);
-            if (player) {
-                jclass playerCls = env->GetObjectClass(player);
-                jmethodID playSoundM = lc->GetMethodID(playerCls, "playSound", "(Ljava/lang/String;FF)V", "func_85030_a", "a");
-                if (!playSoundM) playSoundM = lc->FindMethodBySignature(playerCls, "(Ljava/lang/String;FF)V");
-                
-                if (playSoundM) {
-                    env->CallVoidMethod(player, playSoundM, sound, volume, pitch);
-                    env->DeleteLocalRef(playerCls);
-                    env->DeleteLocalRef(player);
-                    if (env->ExceptionCheck()) env->ExceptionClear();
-                    return;
-                }
-                env->DeleteLocalRef(playerCls);
-                env->DeleteLocalRef(player);
-                if (env->ExceptionCheck()) env->ExceptionClear();
-            }
-        }
-
-        jobject world = getWorld(env);
-        if (world) {
-            jclass worldCls = env->GetObjectClass(world);
-            jmethodID playSoundM = lc->GetMethodID(worldCls, "playSound", "(DDDLjava/lang/String;FFZ)V", "func_72980_b", "a");
-            if (!playSoundM) playSoundM = lc->FindMethodBySignature(worldCls, "(DDDLjava/lang/String;FFZ)V");
-            
-            if (playSoundM) {
-                env->CallVoidMethod(world, playSoundM, x, y, z, sound, volume, pitch, JNI_FALSE);
-            }
-            env->DeleteLocalRef(worldCls);
-            env->DeleteLocalRef(world);
-            if (env->ExceptionCheck()) env->ExceptionClear();
-        }
-    }
-
-    jobject JNICALL spawnClientEntity(JNIEnv* env, jobject obj, jstring name, jdouble x, jdouble y, jdouble z) {
-        return nullptr; // STUB
-    }
-
-    void JNICALL removeClientEntity(JNIEnv* env, jobject obj, jobject entity) {
-        // STUB
-    }
-
-    void JNICALL clearClientEntities(JNIEnv* env, jobject obj) {
-        // STUB
-    }
-
-    jstring JNICALL getTitleText(JNIEnv* env, jobject obj) {
-        return env->NewStringUTF(""); // STUB
-    }
-
-    void JNICALL setTitleText(JNIEnv* env, jobject obj, jstring title, jstring subtitle, jint fadeIn, jint stay, jint fadeOut) {
-        // STUB
-    }
-
-    void JNICALL clearTitleText(JNIEnv* env, jobject obj) {
-        // STUB
-    }
-
-    jstring JNICALL getBiomeAt(JNIEnv* env, jobject obj, jint x, jint z) {
-        return env->NewStringUTF("plains"); // STUB
-    }
 
     static JNINativeMethod methods[] = {
-        {(char*)"exists", (char*)"()Z", (void*)exists},
-        {(char*)"getDimension", (char*)"()I", (void*)getDimension},
-        {(char*)"getWorldTime", (char*)"()J", (void*)getWorldTime},
-        {(char*)"getTotalWorldTime", (char*)"()J", (void*)getTotalWorldTime},
-        {(char*)"isRaining", (char*)"()Z", (void*)isRaining},
-        {(char*)"isThundering", (char*)"()Z", (void*)isThundering},
-        {(char*)"getSunAngle", (char*)"()F", (void*)getSunAngle},
-        {(char*)"getDifficulty", (char*)"()I", (void*)getDifficulty},
-        {(char*)"getEntities", (char*)"()Ljava/util/List;", (void*)getEntities},
-        {(char*)"getPlayerEntities", (char*)"()Ljava/util/List;", (void*)getPlayerEntities},
-        {(char*)"getEntityById", (char*)"(I)Lnet/ovson/api/model/Entity;", (void*)getEntityById},
-        {(char*)"isValidEntity", (char*)"(Lnet/ovson/api/model/Entity;)Z", (void*)isValidEntity},
-        {(char*)"getEntitiesInRadius", (char*)"(Lnet/ovson/api/model/Vec3;D)Ljava/util/List;", (void*)getEntitiesInRadius},
-        {(char*)"getEntitiesByType", (char*)"(Ljava/lang/String;)Ljava/util/List;", (void*)getEntitiesByType},
-        {(char*)"getClosestEntity", (char*)"(D)Lnet/ovson/api/model/Entity;", (void*)getClosestEntity},
-        {(char*)"getClosestPlayer", (char*)"(D)Lnet/ovson/api/model/Entity;", (void*)getClosestPlayer},
-        {(char*)"getBlockIdAt", (char*)"(III)I", (void*)getBlockIdAt},
-        {(char*)"getLightLevelAt", (char*)"(III)I", (void*)getLightLevelAt},
-        {(char*)"isBlockSolid", (char*)"(III)Z", (void*)isBlockSolid},
-        {(char*)"canSeeBlock", (char*)"(Lnet/ovson/api/model/Vec3;Lnet/ovson/api/model/Vec3;)Z", (void*)canSeeBlock},
-        {(char*)"getTileEntities", (char*)"()Ljava/util/List;", (void*)getTileEntities},
-        {(char*)"getNetworkPlayers", (char*)"()Ljava/util/List;", (void*)getNetworkPlayers},
-        {(char*)"getTabHeader", (char*)"()Ljava/lang/String;", (void*)getTabHeader},
-        {(char*)"getTabFooter", (char*)"()Ljava/lang/String;", (void*)getTabFooter},
         {(char*)"getTeams", (char*)"()Ljava/util/Map;", (void*)getTeams},
         {(char*)"getScoreboardLines", (char*)"()Ljava/util/List;", (void*)getScoreboardLines},
-        {(char*)"playSound", (char*)"(Ljava/lang/String;FFDDD)V", (void*)playSound},
-        {(char*)"spawnClientEntity", (char*)"(Ljava/lang/String;DDD)Lnet/ovson/api/model/Entity;", (void*)spawnClientEntity},
-        {(char*)"removeClientEntity", (char*)"(Lnet/ovson/api/model/Entity;)V", (void*)removeClientEntity},
-        {(char*)"clearClientEntities", (char*)"()V", (void*)clearClientEntities},
-        {(char*)"getTitleText", (char*)"()Ljava/lang/String;", (void*)getTitleText},
-        {(char*)"setTitleText", (char*)"(Ljava/lang/String;Ljava/lang/String;III)V", (void*)setTitleText},
-        {(char*)"clearTitleText", (char*)"()V", (void*)clearTitleText},
-        {(char*)"getBiomeAt", (char*)"(II)Ljava/lang/String;", (void*)getBiomeAt}
     };
 
-    void registerNatives(JNIEnv* env, jclass cls) { env->RegisterNatives(cls, methods, sizeof(methods) / sizeof(methods[0])); }
+    void registerNatives(JNIEnv* env, jclass cls) {
+        PluginLoader::registerNativesSafe(env, cls, methods, (int)(sizeof(methods) / sizeof(methods[0])), "WorldAPI");
+    }
 }

@@ -1,4 +1,5 @@
 #include "ScoreboardAPI_Bridge.h"
+#include "PluginLoader.h"
 #include "../Java.h"
 #include <string>
 #include <vector>
@@ -21,14 +22,14 @@ namespace ScoreboardAPIBridge {
         if (!world) return nullptr;
         
         jclass worldClass = env->GetObjectClass(world);
-        jmethodID getScoreboard = env->GetMethodID(worldClass, "getScoreboard", "()Lnet/minecraft/scoreboard/Scoreboard;");
+        jmethodID getScoreboard = Remap::methodID(env, worldClass, "getScoreboard", "()Lnet/minecraft/scoreboard/Scoreboard;");
         if (!getScoreboard) {
             if (env->ExceptionCheck()) env->ExceptionClear();
-            getScoreboard = env->GetMethodID(worldClass, "func_96441_U", "()Lnet/minecraft/scoreboard/Scoreboard;");
+            getScoreboard = Remap::methodID(env, worldClass, "func_96441_U", "()Lnet/minecraft/scoreboard/Scoreboard;");
         }
         if (!getScoreboard) {
             if (env->ExceptionCheck()) env->ExceptionClear();
-            getScoreboard = env->GetMethodID(worldClass, "Z", "()Lauo;");
+            getScoreboard = Remap::methodID(env, worldClass, "Z", "()Lauo;");
         }
         env->DeleteLocalRef(worldClass);
         if (!getScoreboard) { env->DeleteLocalRef(world); return nullptr; }
@@ -43,14 +44,14 @@ namespace ScoreboardAPIBridge {
         if (!scoreboard) return nullptr;
         
         jclass sbClass = env->GetObjectClass(scoreboard);
-        jmethodID getObjective = env->GetMethodID(sbClass, "getObjectiveInDisplaySlot", "(I)Lnet/minecraft/scoreboard/ScoreObjective;");
+        jmethodID getObjective = Remap::methodID(env, sbClass, "getObjectiveInDisplaySlot", "(I)Lnet/minecraft/scoreboard/ScoreObjective;");
         if (!getObjective) {
             if (env->ExceptionCheck()) env->ExceptionClear();
-            getObjective = env->GetMethodID(sbClass, "func_96539_a", "(I)Lnet/minecraft/scoreboard/ScoreObjective;");
+            getObjective = Remap::methodID(env, sbClass, "func_96539_a", "(I)Lnet/minecraft/scoreboard/ScoreObjective;");
         }
         if (!getObjective) {
             if (env->ExceptionCheck()) env->ExceptionClear();
-            getObjective = env->GetMethodID(sbClass, "a", "(I)Laum;");
+            getObjective = Remap::methodID(env, sbClass, "a", "(I)Lauk;");
         }
         
         if (!getObjective) { env->DeleteLocalRef(sbClass); env->DeleteLocalRef(scoreboard); return nullptr; }
@@ -62,10 +63,10 @@ namespace ScoreboardAPIBridge {
         if (!objective) return nullptr;
         
         jclass objClass = env->GetObjectClass(objective);
-        jmethodID getDisplayName = env->GetMethodID(objClass, "getDisplayName", "()Ljava/lang/String;");
+        jmethodID getDisplayName = Remap::methodID(env, objClass, "getDisplayName", "()Ljava/lang/String;");
         if (!getDisplayName) {
             if (env->ExceptionCheck()) env->ExceptionClear();
-            getDisplayName = env->GetMethodID(objClass, "func_96678_d", "()Ljava/lang/String;");
+            getDisplayName = Remap::methodID(env, objClass, "func_96678_d", "()Ljava/lang/String;");
         }
         if (!getDisplayName) {
             if (env->ExceptionCheck()) env->ExceptionClear();
@@ -86,14 +87,14 @@ namespace ScoreboardAPIBridge {
         if (!scoreboard) return nullptr;
         
         jclass sbClass = env->GetObjectClass(scoreboard);
-        jmethodID getObjective = env->GetMethodID(sbClass, "getObjectiveInDisplaySlot", "(I)Lnet/minecraft/scoreboard/ScoreObjective;");
+        jmethodID getObjective = Remap::methodID(env, sbClass, "getObjectiveInDisplaySlot", "(I)Lnet/minecraft/scoreboard/ScoreObjective;");
         if (!getObjective) {
             if (env->ExceptionCheck()) env->ExceptionClear();
-            getObjective = env->GetMethodID(sbClass, "func_96539_a", "(I)Lnet/minecraft/scoreboard/ScoreObjective;");
+            getObjective = Remap::methodID(env, sbClass, "func_96539_a", "(I)Lnet/minecraft/scoreboard/ScoreObjective;");
         }
         if (!getObjective) {
             if (env->ExceptionCheck()) env->ExceptionClear();
-            getObjective = env->GetMethodID(sbClass, "a", "(I)Laum;");
+            getObjective = Remap::methodID(env, sbClass, "a", "(I)Lauk;");
         }
         
         jobject objective = nullptr;
@@ -107,14 +108,14 @@ namespace ScoreboardAPIBridge {
             return nullptr;
         }
         
-        jmethodID getSortedScores = env->GetMethodID(sbClass, "getSortedScores", "(Lnet/minecraft/scoreboard/ScoreObjective;)Ljava/util/Collection;");
+        jmethodID getSortedScores = Remap::methodID(env, sbClass, "getSortedScores", "(Lnet/minecraft/scoreboard/ScoreObjective;)Ljava/util/Collection;");
         if (!getSortedScores) {
             if (env->ExceptionCheck()) env->ExceptionClear();
-            getSortedScores = env->GetMethodID(sbClass, "func_96534_i", "(Lnet/minecraft/scoreboard/ScoreObjective;)Ljava/util/Collection;");
+            getSortedScores = Remap::methodID(env, sbClass, "func_96534_i", "(Lnet/minecraft/scoreboard/ScoreObjective;)Ljava/util/Collection;");
         }
         if (!getSortedScores) {
             if (env->ExceptionCheck()) env->ExceptionClear();
-            getSortedScores = env->GetMethodID(sbClass, "i", "(Laum;)Ljava/util/Collection;");
+            getSortedScores = Remap::methodID(env, sbClass, "i", "(Lauk;)Ljava/util/Collection;");
         }
         
         if (!getSortedScores) {
@@ -155,10 +156,10 @@ namespace ScoreboardAPIBridge {
         jclass scoreCls = lc->GetClass("net.minecraft.scoreboard.Score");
         jmethodID getPlayerName = nullptr;
         if (scoreCls) {
-            getPlayerName = env->GetMethodID(scoreCls, "getPlayerName", "()Ljava/lang/String;");
+            getPlayerName = Remap::methodID(env, scoreCls, "getPlayerName", "()Ljava/lang/String;");
             if (!getPlayerName) {
                 if (env->ExceptionCheck()) env->ExceptionClear();
-                getPlayerName = env->GetMethodID(scoreCls, "func_96653_e", "()Ljava/lang/String;");
+                getPlayerName = Remap::methodID(env, scoreCls, "func_96653_e", "()Ljava/lang/String;");
             }
             if (!getPlayerName) {
                 if (env->ExceptionCheck()) env->ExceptionClear();
@@ -166,34 +167,34 @@ namespace ScoreboardAPIBridge {
             }
         }
         
-        jmethodID getPlayersTeam = env->GetMethodID(sbClass, "getPlayersTeam", "(Ljava/lang/String;)Lnet/minecraft/scoreboard/ScorePlayerTeam;");
+        jmethodID getPlayersTeam = Remap::methodID(env, sbClass, "getPlayersTeam", "(Ljava/lang/String;)Lnet/minecraft/scoreboard/ScorePlayerTeam;");
         if (!getPlayersTeam) {
             if (env->ExceptionCheck()) env->ExceptionClear();
-            getPlayersTeam = env->GetMethodID(sbClass, "func_96509_i", "(Ljava/lang/String;)Lnet/minecraft/scoreboard/ScorePlayerTeam;");
+            getPlayersTeam = Remap::methodID(env, sbClass, "func_96509_i", "(Ljava/lang/String;)Lnet/minecraft/scoreboard/ScorePlayerTeam;");
         }
         if (!getPlayersTeam) {
             if (env->ExceptionCheck()) env->ExceptionClear();
-            getPlayersTeam = env->GetMethodID(sbClass, "h", "(Ljava/lang/String;)Laul;");
+            getPlayersTeam = Remap::methodID(env, sbClass, "h", "(Ljava/lang/String;)Laul;");
         }
         
         jclass teamCls = lc->GetClass("net.minecraft.scoreboard.ScorePlayerTeam");
         jmethodID getColorPrefix = nullptr;
         jmethodID getColorSuffix = nullptr;
         if (teamCls) {
-            getColorPrefix = env->GetMethodID(teamCls, "getColorPrefix", "()Ljava/lang/String;");
+            getColorPrefix = Remap::methodID(env, teamCls, "getColorPrefix", "()Ljava/lang/String;");
             if (!getColorPrefix) {
                 if (env->ExceptionCheck()) env->ExceptionClear();
-                getColorPrefix = env->GetMethodID(teamCls, "func_96668_e", "()Ljava/lang/String;");
+                getColorPrefix = Remap::methodID(env, teamCls, "func_96668_e", "()Ljava/lang/String;");
             }
             if (!getColorPrefix) {
                 if (env->ExceptionCheck()) env->ExceptionClear();
                 getColorPrefix = env->GetMethodID(teamCls, "e", "()Ljava/lang/String;");
             }
             
-            getColorSuffix = env->GetMethodID(teamCls, "getColorSuffix", "()Ljava/lang/String;");
+            getColorSuffix = Remap::methodID(env, teamCls, "getColorSuffix", "()Ljava/lang/String;");
             if (!getColorSuffix) {
                 if (env->ExceptionCheck()) env->ExceptionClear();
-                getColorSuffix = env->GetMethodID(teamCls, "func_96663_f", "()Ljava/lang/String;");
+                getColorSuffix = Remap::methodID(env, teamCls, "func_96663_f", "()Ljava/lang/String;");
             }
             if (!getColorSuffix) {
                 if (env->ExceptionCheck()) env->ExceptionClear();
@@ -256,8 +257,8 @@ namespace ScoreboardAPIBridge {
     void registerNatives(JNIEnv* env, jclass cls) {
         JNINativeMethod methods[] = {
             {(char*)"getObjectiveTitle", (char*)"()Ljava/lang/String;", (void*)&getObjectiveTitle},
-            {(char*)"getLines", (char*)"()Ljava/util/List;", (void*)&getLines}
+            {(char*)"getLinesNative", (char*)"()Ljava/util/List;", (void*)&getLines}
         };
-        env->RegisterNatives(cls, methods, 2);
+        PluginLoader::registerNativesSafe(env, cls, methods, (int)(2), "ScoreboardAPI");
     }
 }

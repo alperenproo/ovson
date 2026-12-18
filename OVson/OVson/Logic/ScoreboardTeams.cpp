@@ -1,5 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include "StatsTracker.internal.h"
+#include "TabNames.h"
+#include "TeamColors.h"
 
 #include "../Java.h"
 #include "../Config/Config.h"
@@ -7,6 +9,7 @@
 #include "../Utils/Anticheat/Anticheat.h"
 
 #include <Windows.h>
+#include <algorithm>
 #include <cstring>
 #include <jni.h>
 #include <mutex>
@@ -17,7 +20,6 @@
 
 namespace OVson {
 
-std::unordered_set<std::string> g_helmetTeamSet;
 
 const char *mcColorForTeam(const std::string &team) {
   if (team == "Red")
@@ -70,25 +72,16 @@ const char *teamInitial(const std::string &team) {
 
 bool isRealBedwarsTeam(const std::string &t) {
   return t == "Red" || t == "Blue" || t == "Green" || t == "Yellow" ||
-         t == "Aqua" || t == "Pink" || t == "White";
+         t == "Aqua" || t == "Pink" || t == "White" || t == "Gray" ||
+         t == "Grey";
 }
 
 void setTeamColorSticky(const std::string &name, const std::string &newTeam, bool fromHelmet) {
   if (newTeam.empty())
     return;
 
-  if (fromHelmet) {
-      g_helmetTeamSet.insert(name);
-  } else if (g_helmetTeamSet.find(name) != g_helmetTeamSet.end()) {
-      return;
-  }
-
-  auto it = g_playerTeamColor.find(name);
-  if (it != g_playerTeamColor.end() && isRealBedwarsTeam(it->second) &&
-      (newTeam == "Gray" || newTeam == "Grey")) {
+  if (!teamColors().setSticky(name, newTeam, fromHelmet))
     return;
-  }
-  g_playerTeamColor[name] = newTeam;
 
   std::string realLocal = getRealLocalUsername();
   bool isLocal = (!g_localName.empty() && name == g_localName) ||
@@ -96,7 +89,8 @@ void setTeamColorSticky(const std::string &name, const std::string &newTeam, boo
                  (g_isNicked && !g_activeNick.empty() && name == g_activeNick);
 
   if (isLocal && isRealBedwarsTeam(newTeam)) {
-    if (fromHelmet || g_localTeam.empty()) {
+    if ((fromHelmet || g_localTeam.empty()) && g_localTeam != newTeam) {
+      // the helmet scan confirms the same team every second; log changes only
       g_localTeam = newTeam;
       Logger::info("Local team set sticky (fromHelmet=%d): %s", fromHelmet,
                    newTeam.c_str());
@@ -118,8 +112,6 @@ std::string teamFromColorCode(char code) {
     return "Aqua";
   case 'f':
     return "White";
-  case '7':
-    return "Gray";
   case 'd':
     return "Pink";
   case '8':
@@ -139,8 +131,7 @@ void detectTeamsFromLine(const std::string &chat) {
       g_localTeam = t;
       std::string myName = !g_localName.empty() ? g_localName : getRealLocalUsername();
       if (!myName.empty() && !g_localTeam.empty()) {
-        g_playerTeamColor[myName] = g_localTeam;
-        g_helmetTeamSet.insert(myName);
+        teamColors().assign(myName, g_localTeam);
       }
     }
     std::string needle2 = std::string(" joined (") + t + ")";
@@ -163,36 +154,80 @@ void detectTeamsFromLine(const std::string &chat) {
 std::string closestTeamColor(int color) {
   if (color == 10511680 || color == -1) return ""; // default leather color or invalid
 
-  int r = (color >> 16) & 0xFF;
-  int g = (color >> 8) & 0xFF;
-  int b = color & 0xFF;
+  const int r = (color >> 16) & 0xFF;
+  const int g = (color >> 8) & 0xFF;
+  const int b = color & 0xFF;
+  const int hi = (std::max)({r, g, b});
+  const int lo = (std::min)({r, g, b});
+  const int range = hi - lo;
 
-  struct TeamColor { std::string name; int r, g, b; };
-  static const TeamColor teams[] = {
-      {"Red", 255, 0, 0},
-      {"Blue", 0, 0, 255},
-      {"Blue", 51, 76, 178},
-      {"Green", 72, 204, 24},
-      {"Yellow", 255, 255, 0},
-      {"Aqua", 0, 255, 255},
-      {"White", 255, 255, 255},
-      {"Pink", 239, 130, 164},
-      {"Gray", 128, 128, 128}
-  };
-  
-  std::string bestTeam;
-  int bestDist = 9999999;
-  for (const auto& tc : teams) {
-    int dr = r - tc.r;
-    int dg = g - tc.g;
-    int db = b - tc.b;
-    int dist = dr*dr + dg*dg + db*db;
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestTeam = tc.name;
+  if (range * 100 < hi * 15 || hi == 0) {  // no real hue
+    if (hi >= 200) return "White";
+    return hi >= 40 ? "Gray" : "";
+  }
+
+  double hue;
+  if (hi == r) hue = 60.0 * (g - b) / range;
+  else if (hi == g) hue = 60.0 * (b - r) / range + 120.0;
+  else hue = 60.0 * (r - g) / range + 240.0;
+  if (hue < 0) hue += 360.0;
+
+  if (hue >= 350.0 || hue < 15.0) return "Red";
+  if (hue < 40.0) return "";
+  if (hue < 72.0) return "Yellow";
+  if (hue < 165.0) return "Green";
+  if (hue < 220.0) return "Aqua";
+  if (hue < 265.0) return "Blue";
+  return "Pink";
+}
+
+std::string teamFromLeatherArmor(JNIEnv *env, jobject player, int *colorOut) {
+  if (!env || !player || !lc) return "";
+  jclass playerCls = lc->GetClass("net.minecraft.entity.player.EntityPlayer");
+  jclass invCls = lc->GetClass("net.minecraft.entity.player.InventoryPlayer");
+  jclass stackCls = lc->GetClass("net.minecraft.item.ItemStack");
+  jclass armorCls = lc->GetClass("net.minecraft.item.ItemArmor");
+  if (!playerCls || !invCls || !stackCls || !armorCls || !env->IsInstanceOf(player, playerCls))
+    return "";
+  jfieldID fInventory = lc->GetFieldID(playerCls, "inventory",
+                                       "Lnet/minecraft/entity/player/InventoryPlayer;",
+                                       "field_71071_by", "bi", "Lwm;");
+  jfieldID fArmor = lc->GetFieldID(invCls, "armorInventory", "[Lnet/minecraft/item/ItemStack;",
+                                   "field_70460_b", "b", "[Lzx;");
+  jmethodID mItem = lc->GetMethodID(stackCls, "getItem", "()Lnet/minecraft/item/Item;",
+                                    "func_77973_b", "b", "()Lzw;");
+  jmethodID mColor = lc->GetMethodID(armorCls, "getColor", "(Lnet/minecraft/item/ItemStack;)I",
+                                     "func_82814_b", "b", "(Lzx;)I");
+  if (!fInventory || !fArmor || !mItem || !mColor) return "";
+
+  if (env->PushLocalFrame(16) != 0) {
+    env->ExceptionClear();
+    return "";
+  }
+  std::string team;
+  jobject inv = env->GetObjectField(player, fInventory);
+  jobjectArray armor = inv ? (jobjectArray)env->GetObjectField(inv, fArmor) : nullptr;
+  if (armor && env->GetArrayLength(armor) >= 4) {
+    for (int slot : {3, 2}) {
+      jobject stack = env->GetObjectArrayElement(armor, slot);
+      if (!stack) continue;
+      jobject item = env->CallObjectMethod(stack, mItem);
+      if (env->ExceptionCheck()) env->ExceptionClear();
+      if (!item || !env->IsInstanceOf(item, armorCls)) continue;
+      const int color = env->CallIntMethod(item, mColor, stack);
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        continue;
+      }
+      team = closestTeamColor(color);
+      if (!team.empty()) {
+        if (colorOut) *colorOut = color;
+        break;
+      }
     }
   }
-  return bestTeam;
+  env->PopLocalFrame(nullptr);
+  return team;
 }
 
 static bool isRankPrefix(const std::string &str) {
@@ -247,6 +282,10 @@ static std::string findColorCodeBeforeName(const std::string &formatted, const s
     if (i >= 2 && (unsigned char)formatted[i - 2] == 0xC2 && (unsigned char)formatted[i - 1] == 0xA7) {
       char code = (char)tolower(c);
       if ((code >= '0' && code <= '9') || (code >= 'a' && code <= 'f')) {
+        if (!isRealBedwarsTeam(teamFromColorCode(code))) {  // e.g. 7: keep looking
+          i -= 2;
+          continue;
+        }
         colorCode = code;
         break;
       } else if (code == 'k' || code == 'l' || code == 'm' || code == 'n' || code == 'o' || code == 'r') {
@@ -256,6 +295,10 @@ static std::string findColorCodeBeforeName(const std::string &formatted, const s
     } else if (i >= 1 && (unsigned char)formatted[i - 1] == 0xA7) {
       char code = (char)tolower(c);
       if ((code >= '0' && code <= '9') || (code >= 'a' && code <= 'f')) {
+        if (!isRealBedwarsTeam(teamFromColorCode(code))) {
+          i -= 1;
+          continue;
+        }
         colorCode = code;
         break;
       } else if (code == 'k' || code == 'l' || code == 'm' || code == 'n' || code == 'o' || code == 'r') {
@@ -294,88 +337,114 @@ std::string resolveTeamFromTabList(const std::string &targetPlayerName) {
   TabLocalFrame topFrame(env, 128);
   if (!topFrame.ok) return "";
 
-  jclass mcCls = lc->GetClass("net.minecraft.client.Minecraft");
-  if (!mcCls) mcCls = env->FindClass("ave");
-  if (!mcCls) return "";
-
-  jmethodID m_getMc = env->GetStaticMethodID(
-      mcCls, "getMinecraft", "()Lnet/minecraft/client/Minecraft;");
-  if (!m_getMc) {
-    if (env->ExceptionCheck()) env->ExceptionClear();
-    m_getMc = env->GetStaticMethodID(mcCls, "func_71410_x",
-                                     "()Lnet/minecraft/client/Minecraft;");
-  }
-  if (!m_getMc) {
-    if (env->ExceptionCheck()) env->ExceptionClear();
-    m_getMc = env->GetStaticMethodID(mcCls, "A", "()Lave;");
-  }
-  if (env->ExceptionCheck()) env->ExceptionClear();
-
-  jfieldID theMc = env->GetStaticFieldID(mcCls, "theMinecraft",
-                                         "Lnet/minecraft/client/Minecraft;");
-  if (!theMc) {
-    if (env->ExceptionCheck()) env->ExceptionClear();
-    theMc = env->GetStaticFieldID(mcCls, "field_71432_P",
-                                  "Lnet/minecraft/client/Minecraft;");
-  }
-  if (!theMc) {
-    if (env->ExceptionCheck()) env->ExceptionClear();
-    theMc = env->GetStaticFieldID(mcCls, "S", "Lave;");
-  }
-  if (env->ExceptionCheck()) env->ExceptionClear();
-
-  jobject mcObj = nullptr;
-  if (m_getMc)
-    mcObj = env->CallStaticObjectMethod(mcCls, m_getMc);
-  if (!mcObj && theMc)
-    mcObj = env->GetStaticObjectField(mcCls, theMc);
-  if (!mcObj) return "";
-
-  jmethodID m_getNet = lc->GetMethodID(
-      mcCls, "getNetHandler", "()Lnet/minecraft/client/network/NetHandlerPlayClient;",
-      "func_147114_u", "v", "()Lbcy;");
-  if (!m_getNet) {
-    m_getNet = lc->FindMethodBySignature(mcCls, "()Lnet/minecraft/client/network/NetHandlerPlayClient;");
-    if (!m_getNet) m_getNet = lc->FindMethodBySignature(mcCls, "()Lbcy;");
-  }
-
-  jobject nh = m_getNet ? env->CallObjectMethod(mcObj, m_getNet) : nullptr;
-  if (env->ExceptionCheck()) env->ExceptionClear();
-
-  if (!nh) {
-    jfieldID f_thePlayer = lc->GetFieldID(
+  struct Ids {
+    bool done = false;
+    jclass mcCls = nullptr;
+    jmethodID getMc = nullptr;
+    jfieldID theMc = nullptr;
+    jmethodID getNet = nullptr;
+    jfieldID thePlayer = nullptr;
+    jmethodID getGameProfile = nullptr, getPlayerTeam = nullptr;
+    jmethodID gpGetName = nullptr, getFormattedText = nullptr;
+    jmethodID getPrefix = nullptr, getRegisteredName = nullptr;
+    jfieldID sendQueue = nullptr;
+    jmethodID getPlayerInfoMap = nullptr;
+  };
+  static Ids ids;
+  if (!ids.done) {
+    jclass mcCls = lc->GetClass("net.minecraft.client.Minecraft");
+    if (!mcCls) return "";
+    ids.mcCls = mcCls;
+    ids.getMc = lc->GetStaticMethodID(mcCls, "getMinecraft", "()Lnet/minecraft/client/Minecraft;",
+                                      "func_71410_x", "A", "()Lave;");
+    ids.theMc = lc->GetStaticFieldID(mcCls, "theMinecraft", "Lnet/minecraft/client/Minecraft;",
+                                     "field_71432_P", "S", "Lave;");
+    ids.getNet = lc->GetMethodID(
+        mcCls, "getNetHandler", "()Lnet/minecraft/client/network/NetHandlerPlayClient;",
+        "func_147114_u", "u", "()Lbcy;");
+    if (!ids.getNet) {
+      ids.getNet = lc->FindMethodBySignature(mcCls, "()Lnet/minecraft/client/network/NetHandlerPlayClient;");
+      if (!ids.getNet) ids.getNet = lc->FindMethodBySignature(mcCls, "()Lbcy;");
+    }
+    ids.thePlayer = lc->GetFieldID(
         mcCls, "thePlayer", "Lnet/minecraft/client/entity/EntityPlayerSP;",
         "field_71439_g", "h");
-    if (f_thePlayer) {
-      jobject playerObj = env->GetObjectField(mcObj, f_thePlayer);
-      if (env->ExceptionCheck()) env->ExceptionClear();
-      if (playerObj) {
+    jclass npiCls = lc->GetClass("net.minecraft.client.network.NetworkPlayerInfo");
+    if (npiCls) {
+      ids.getGameProfile = lc->GetMethodID(
+          npiCls, "getGameProfile", "()Lcom/mojang/authlib/GameProfile;",
+          "func_178845_a", "a", "()Lcom/mojang/authlib/GameProfile;");
+      ids.getPlayerTeam = lc->GetMethodID(
+          npiCls, "getPlayerTeam", "()Lnet/minecraft/scoreboard/ScorePlayerTeam;",
+          "func_178850_i", "i", "()Laul;");
+    }
+    jclass gpCls = lc->GetClass("com.mojang.authlib.GameProfile");
+    if (gpCls) ids.gpGetName = env->GetMethodID(gpCls, "getName", "()Ljava/lang/String;");
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    jclass chatCompCls = lc->GetClass("net.minecraft.util.IChatComponent");
+    if (chatCompCls) {
+      ids.getFormattedText = lc->GetMethodID(
+          chatCompCls, "getFormattedText", "()Ljava/lang/String;",
+          "func_150254_d", "d", "()Ljava/lang/String;");
+    }
+    jclass teamCls = lc->GetClass("net.minecraft.scoreboard.ScorePlayerTeam");
+    if (teamCls) {
+      ids.getPrefix = lc->GetMethodID(
+          teamCls, "getColorPrefix", "()Ljava/lang/String;",
+          "func_96668_e", "e", "()Ljava/lang/String;");
+      ids.getRegisteredName = lc->GetMethodID(
+          teamCls, "getRegisteredName", "()Ljava/lang/String;",
+          "func_96661_b", "b", "()Ljava/lang/String;");
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    ids.done = true;
+  }
+  jclass mcCls = ids.mcCls;
+
+  jobject mcObj = nullptr;
+  if (ids.getMc)
+    mcObj = env->CallStaticObjectMethod(mcCls, ids.getMc);
+  if (env->ExceptionCheck()) env->ExceptionClear();
+  if (!mcObj && ids.theMc)
+    mcObj = env->GetStaticObjectField(mcCls, ids.theMc);
+  if (!mcObj) return "";
+
+  jobject nh = ids.getNet ? env->CallObjectMethod(mcObj, ids.getNet) : nullptr;
+  if (env->ExceptionCheck()) env->ExceptionClear();
+
+  if (!nh && ids.thePlayer) {
+    jobject playerObj = env->GetObjectField(mcObj, ids.thePlayer);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (playerObj) {
+      if (!ids.sendQueue) {
         jclass pCls = env->GetObjectClass(playerObj);
-        jfieldID f_sendQueue = lc->GetFieldID(
+        ids.sendQueue = lc->GetFieldID(
             pCls, "sendQueue", "Lnet/minecraft/client/network/NetHandlerPlayClient;",
             "field_71174_a", "a");
-        if (!f_sendQueue) f_sendQueue = lc->FindFieldBySignature(pCls, "Lnet/minecraft/client/network/NetHandlerPlayClient;");
-        if (!f_sendQueue) f_sendQueue = lc->FindFieldBySignature(pCls, "Lbcy;");
-        if (f_sendQueue) {
-          nh = env->GetObjectField(playerObj, f_sendQueue);
-          if (env->ExceptionCheck()) env->ExceptionClear();
-        }
+        if (!ids.sendQueue) ids.sendQueue = lc->FindFieldBySignature(pCls, "Lnet/minecraft/client/network/NetHandlerPlayClient;");
+        if (!ids.sendQueue) ids.sendQueue = lc->FindFieldBySignature(pCls, "Lbcy;");
+      }
+      if (ids.sendQueue) {
+        nh = env->GetObjectField(playerObj, ids.sendQueue);
+        if (env->ExceptionCheck()) env->ExceptionClear();
       }
     }
   }
   if (!nh) return "";
 
-  jclass nhCls = env->GetObjectClass(nh);
-  jmethodID m_getPlayerInfoMap = lc->GetMethodID(
-      nhCls, "getPlayerInfoMap", "()Ljava/util/Collection;",
-      "func_175106_d", "d", "()Ljava/util/Collection;");
-  if (!m_getPlayerInfoMap) {
-    m_getPlayerInfoMap = lc->FindMethodBySignature(nhCls, "()Ljava/util/Collection;");
+  if (!ids.getPlayerInfoMap) {
+    jclass nhCls = env->GetObjectClass(nh);
+    ids.getPlayerInfoMap = lc->GetMethodID(
+        nhCls, "getPlayerInfoMap", "()Ljava/util/Collection;",
+        "func_175106_d", "d", "()Ljava/util/Collection;");
+    if (!ids.getPlayerInfoMap) {
+      ids.getPlayerInfoMap = lc->FindMethodBySignature(nhCls, "()Ljava/util/Collection;");
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
   }
-  if (env->ExceptionCheck()) env->ExceptionClear();
-  if (!m_getPlayerInfoMap) return "";
+  if (!ids.getPlayerInfoMap) return "";
 
-  jobject coll = env->CallObjectMethod(nh, m_getPlayerInfoMap);
+  jobject coll = env->CallObjectMethod(nh, ids.getPlayerInfoMap);
   if (env->ExceptionCheck()) env->ExceptionClear();
   if (!coll) return "";
 
@@ -389,77 +458,12 @@ std::string resolveTeamFromTabList(const std::string &targetPlayerName) {
   jmethodID m_hasNext = env->GetMethodID(iterCls, "hasNext", "()Z");
   jmethodID m_next = env->GetMethodID(iterCls, "next", "()Ljava/lang/Object;");
 
-  jclass npiCls = lc->GetClass("net.minecraft.client.network.NetworkPlayerInfo");
-  if (!npiCls) npiCls = env->FindClass("bdc");
-  if (env->ExceptionCheck()) env->ExceptionClear();
-
-  jmethodID m_getGameProfile = npiCls ? lc->GetMethodID(
-      npiCls, "getGameProfile", "()Lcom/mojang/authlib/GameProfile;",
-      "func_178845_a", "a", "()Lcom/mojang/authlib/GameProfile;") : nullptr;
-  jmethodID m_getDisplayName = npiCls ? lc->GetMethodID(
-      npiCls, "getDisplayName", "()Lnet/minecraft/util/IChatComponent;",
-      "func_178854_k", "k", "()Leu;") : nullptr;
-  jmethodID m_getPlayerTeam = npiCls ? lc->GetMethodID(
-      npiCls, "getPlayerTeam", "()Lnet/minecraft/scoreboard/ScorePlayerTeam;",
-      "func_178850_i", "i", "()Lbfa;") : nullptr;
-
-  jclass gpCls = lc->GetClass("com.mojang.authlib.GameProfile");
-  if (!gpCls) gpCls = env->FindClass("com/mojang/authlib/GameProfile");
-  if (env->ExceptionCheck()) env->ExceptionClear();
-  jmethodID m_getName = gpCls ? env->GetMethodID(gpCls, "getName", "()Ljava/lang/String;") : nullptr;
-
-  jclass chatCompCls = lc->GetClass("net.minecraft.util.IChatComponent");
-  if (!chatCompCls) chatCompCls = env->FindClass("eu");
-  if (env->ExceptionCheck()) env->ExceptionClear();
-  jmethodID m_getFormattedText = chatCompCls ? lc->GetMethodID(
-      chatCompCls, "getFormattedText", "()Ljava/lang/String;",
-      "func_150254_d", "d", "()Ljava/lang/String;") : nullptr;
-
-  jclass teamCls = lc->GetClass("net.minecraft.scoreboard.ScorePlayerTeam");
-  if (!teamCls) teamCls = env->FindClass("bfa");
-  if (env->ExceptionCheck()) env->ExceptionClear();
-  jmethodID m_getPrefix = teamCls ? lc->GetMethodID(
-      teamCls, "getColorPrefix", "()Ljava/lang/String;",
-      "func_96668_e", "c", "()Ljava/lang/String;") : nullptr;
-  jmethodID m_getRegisteredName = teamCls ? lc->GetMethodID(
-      teamCls, "getRegisteredName", "()Ljava/lang/String;",
-      "func_96661_b", "b", "()Ljava/lang/String;") : nullptr;
-
-  jobject tabOverlay = nullptr;
-  jmethodID m_getTabPlayerName = nullptr;
-  jfieldID f_gui = lc->GetFieldID(
-      mcCls, "ingameGUI", "Lnet/minecraft/client/gui/GuiIngame;",
-      "field_71456_v", "q", "Lavo;");
-  if (!f_gui) f_gui = lc->FindFieldBySignature(mcCls, "Lnet/minecraft/client/gui/GuiIngame;");
-  if (env->ExceptionCheck()) env->ExceptionClear();
-
-  if (f_gui) {
-    jobject guiObj = env->GetObjectField(mcObj, f_gui);
-    if (env->ExceptionCheck()) env->ExceptionClear();
-    if (guiObj) {
-      jclass gCls = env->GetObjectClass(guiObj);
-      jfieldID f_tab = lc->GetFieldID(
-          gCls, "overlayPlayerList", "Lnet/minecraft/client/gui/GuiPlayerTabOverlay;",
-          "field_175181_C", "v", "Lawh;");
-      if (!f_tab) f_tab = lc->FindFieldBySignature(gCls, "Lnet/minecraft/client/gui/GuiPlayerTabOverlay;");
-      if (env->ExceptionCheck()) env->ExceptionClear();
-      if (f_tab) {
-        tabOverlay = env->GetObjectField(guiObj, f_tab);
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        if (tabOverlay) {
-          jclass tabCls = env->GetObjectClass(tabOverlay);
-          m_getTabPlayerName = lc->GetMethodID(
-              tabCls, "getPlayerName", "(Lnet/minecraft/client/network/NetworkPlayerInfo;)Ljava/lang/String;",
-              "func_175243_a", "a", "(Lbdc;)Ljava/lang/String;");
-          if (!m_getTabPlayerName) {
-            m_getTabPlayerName = lc->FindMethodBySignature(tabCls, "(Lnet/minecraft/client/network/NetworkPlayerInfo;)Ljava/lang/String;");
-            if (!m_getTabPlayerName) m_getTabPlayerName = lc->FindMethodBySignature(tabCls, "(Lbdc;)Ljava/lang/String;");
-          }
-          if (env->ExceptionCheck()) env->ExceptionClear();
-        }
-      }
-    }
-  }
+  const jmethodID m_getGameProfile = ids.getGameProfile;
+  const jmethodID m_getPlayerTeam = ids.getPlayerTeam;
+  const jmethodID m_getName = ids.gpGetName;
+  const jmethodID m_getFormattedText = ids.getFormattedText;
+  const jmethodID m_getPrefix = ids.getPrefix;
+  const jmethodID m_getRegisteredName = ids.getRegisteredName;
 
   std::string lowerTarget = targetPlayerName;
   for (char &c : lowerTarget) c = (char)tolower((unsigned char)c);
@@ -504,7 +508,7 @@ std::string resolveTeamFromTabList(const std::string &targetPlayerName) {
       }
     }
 
-    if (pName.empty()) continue;
+    if (pName.empty() || !TabNames::replayName(env, npi, pName)) continue;
 
     std::string pNameLower = pName;
     for (char &c : pNameLower) c = (char)tolower((unsigned char)c);
@@ -522,21 +526,8 @@ std::string resolveTeamFromTabList(const std::string &targetPlayerName) {
     if (match) {
       std::string tabFormatted = "";
 
-      if (tabOverlay && m_getTabPlayerName) {
-        jstring jFormatted = (jstring)env->CallObjectMethod(tabOverlay, m_getTabPlayerName, npi);
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        if (jFormatted) {
-          const char *utf = env->GetStringUTFChars(jFormatted, nullptr);
-          if (utf) {
-            tabFormatted = utf;
-            env->ReleaseStringUTFChars(jFormatted, utf);
-          }
-        }
-      }
-
-      if (tabFormatted.empty() && m_getDisplayName && m_getFormattedText) {
-        jobject chatComp = env->CallObjectMethod(npi, m_getDisplayName);
-        if (env->ExceptionCheck()) env->ExceptionClear();
+      if (m_getFormattedText) {
+        jobject chatComp = TabNames::serverDisplayName(env, npi);
         if (chatComp) {
           jstring jFormatted = (jstring)env->CallObjectMethod(chatComp, m_getFormattedText);
           if (env->ExceptionCheck()) env->ExceptionClear();
@@ -602,251 +593,143 @@ void updateTeamsFromScoreboard() {
   JNIEnv *env = lc->getEnv();
   if (!env)
     return;
-  jclass mcCls = lc->GetClass("net.minecraft.client.Minecraft");
-  if (!mcCls)
+
+  struct Ids {
+    bool done = false;
+    jclass mcCls = nullptr, worldCls = nullptr, sbCls = nullptr, teamCls = nullptr;
+    jclass epCls = nullptr;
+    jmethodID getMc = nullptr;
+    jfieldID theMc = nullptr, theWorld = nullptr;
+    jfieldID players = nullptr;
+    jmethodID listToArray = nullptr;
+    jmethodID epGetName = nullptr;
+    jmethodID getScoreboard = nullptr, getPlayersTeam = nullptr, getPrefix = nullptr;
+  };
+  static Ids ids;
+  if (!ids.done) {
+    ids.mcCls = lc->GetClass("net.minecraft.client.Minecraft");
+    ids.worldCls = lc->GetClass("net.minecraft.client.multiplayer.WorldClient");
+    ids.sbCls = lc->GetClass("net.minecraft.scoreboard.Scoreboard");
+    ids.teamCls = lc->GetClass("net.minecraft.scoreboard.ScorePlayerTeam");
+    if (!ids.mcCls || !ids.worldCls || !ids.sbCls || !ids.teamCls)
+      return;
+
+    auto oldReporter = Lunar::reporter;
+    Lunar::reporter = nullptr;
+    ids.getMc = lc->GetStaticMethodID(ids.mcCls, "getMinecraft",
+                                      "()Lnet/minecraft/client/Minecraft;",
+                                      "func_71410_x", "A", "()Lave;");
+    ids.theMc = lc->GetStaticFieldID(ids.mcCls, "theMinecraft",
+                                     "Lnet/minecraft/client/Minecraft;",
+                                     "field_71432_P", "S", "Lave;");
+    ids.theWorld = lc->GetFieldID(ids.mcCls, "theWorld",
+                                  "Lnet/minecraft/client/multiplayer/WorldClient;",
+                                  "field_71441_e", "f", "Lbdb;");
+    ids.players = lc->GetFieldID(ids.worldCls, "playerEntities", "Ljava/util/List;",
+                                 "field_73010_i", "j", "Ljava/util/List;");
+    if (!ids.players)
+      ids.players = lc->GetFieldID(ids.worldCls, "loadedEntityList", "Ljava/util/List;",
+                                   "field_72996_f", "f", "Ljava/util/List;");
+    jclass listCls = lc->GetClass("java.util.List");
+    if (listCls)
+      ids.listToArray = env->GetMethodID(listCls, "toArray", "()[Ljava/lang/Object;");
+    if (env->ExceptionCheck())
+      env->ExceptionClear();
+
+    ids.epCls = lc->GetClass("net.minecraft.entity.player.EntityPlayer");
+    if (ids.epCls) {
+      ids.epGetName = lc->GetMethodID(ids.epCls, "getName", "()Ljava/lang/String;",
+                                      "func_70005_c_", "e_");
+    }
+
+    ids.getScoreboard = lc->GetMethodID(ids.worldCls, "getScoreboard",
+                                        "()Lnet/minecraft/scoreboard/Scoreboard;",
+                                        "func_96441_U", "Z", "()Lauo;");
+    ids.getPlayersTeam = lc->GetMethodID(
+        ids.sbCls, "getPlayersTeam",
+        "(Ljava/lang/String;)Lnet/minecraft/scoreboard/ScorePlayerTeam;",
+        "func_96509_i", "h", "(Ljava/lang/String;)Laul;");
+    ids.getPrefix = lc->GetMethodID(ids.teamCls, "getColorPrefix", "()Ljava/lang/String;",
+                                    "func_96668_e", "e", "()Ljava/lang/String;");
+    Lunar::reporter = oldReporter;
+    if (env->ExceptionCheck())
+      env->ExceptionClear();
+    ids.done = true;
+  }
+  if (!ids.theWorld || !ids.getScoreboard || !ids.getPlayersTeam)
     return;
-  jmethodID m_getMc = env->GetStaticMethodID(
-      mcCls, "getMinecraft", "()Lnet/minecraft/client/Minecraft;");
-  if (!m_getMc) {
-    if (env->ExceptionCheck())
-      env->ExceptionClear();
-    m_getMc = env->GetStaticMethodID(mcCls, "func_71410_x",
-                                     "()Lnet/minecraft/client/Minecraft;");
-  }
-  if (!m_getMc) {
-    if (env->ExceptionCheck())
-      env->ExceptionClear();
-    m_getMc = env->GetStaticMethodID(mcCls, "A", "()Lave;");
-  }
-  if (!m_getMc) {
-    if (env->ExceptionCheck())
-      env->ExceptionClear();
-  }
 
-  jfieldID theMc = env->GetStaticFieldID(mcCls, "theMinecraft",
-                                         "Lnet/minecraft/client/Minecraft;");
-  if (!theMc) {
-    if (env->ExceptionCheck())
-      env->ExceptionClear();
-    theMc = env->GetStaticFieldID(mcCls, "field_71432_P",
-                                  "Lnet/minecraft/client/Minecraft;");
-  }
-  if (!theMc) {
-    if (env->ExceptionCheck())
-      env->ExceptionClear();
-    theMc = env->GetStaticFieldID(mcCls, "S", "Lave;");
-  }
-  if (!theMc) {
-    if (env->ExceptionCheck())
-      env->ExceptionClear();
-  }
-
+  jclass mcCls = ids.mcCls;
   jobject mcObj = nullptr;
-  if (m_getMc)
-    mcObj = env->CallStaticObjectMethod(mcCls, m_getMc);
-  if (!mcObj && theMc)
-    mcObj = env->GetStaticObjectField(mcCls, theMc);
+  if (ids.getMc)
+    mcObj = env->CallStaticObjectMethod(mcCls, ids.getMc);
+  if (env->ExceptionCheck())
+    env->ExceptionClear();
+  if (!mcObj && ids.theMc)
+    mcObj = env->GetStaticObjectField(mcCls, ids.theMc);
   if (!mcObj)
     return;
 
-  jfieldID f_world = env->GetFieldID(
-      mcCls, "theWorld", "Lnet/minecraft/client/multiplayer/WorldClient;");
-  if (!f_world) {
-    if (env->ExceptionCheck())
-      env->ExceptionClear();
-    f_world = env->GetFieldID(mcCls, "field_71441_e",
-                              "Lnet/minecraft/client/multiplayer/WorldClient;");
-  }
-  if (!f_world) {
-    if (env->ExceptionCheck())
-      env->ExceptionClear();
-    f_world = env->GetFieldID(mcCls, "f", "Lbdb;");
-  }
-  if (!f_world) {
-    env->DeleteLocalRef(mcObj);
-    return;
-  }
-  jobject world = env->GetObjectField(mcObj, f_world);
+  jobject world = env->GetObjectField(mcObj, ids.theWorld);
   if (!world) {
     env->DeleteLocalRef(mcObj);
     return;
   }
-  jclass worldCls =
-      lc->GetClass("net.minecraft.client.multiplayer.WorldClient");
-  if (!worldCls) {
-    env->DeleteLocalRef(world);
-    env->DeleteLocalRef(mcObj);
-    return;
-  }
-  
-  if (g_inHypixelGame || g_inReplay) {
-    jfieldID f_loadedEntityList = env->GetFieldID(worldCls, "loadedEntityList", "Ljava/util/List;");
-    if (!f_loadedEntityList) { env->ExceptionClear(); f_loadedEntityList = env->GetFieldID(worldCls, "field_72996_f", "Ljava/util/List;"); }
-    if (!f_loadedEntityList) { env->ExceptionClear(); f_loadedEntityList = env->GetFieldID(worldCls, "f", "Ljava/util/List;"); }
 
-    if (f_loadedEntityList) {
-      jobject playerList = env->GetObjectField(world, f_loadedEntityList);
-      if (playerList) {
-        jclass listCls = env->GetObjectClass(playerList);
-        jmethodID m_toArray = env->GetMethodID(listCls, "toArray", "()[Ljava/lang/Object;");
-        env->DeleteLocalRef(listCls);
-        if (m_toArray) {
-          jobjectArray array = (jobjectArray)env->CallObjectMethod(playerList, m_toArray);
-          if (array) {
-            jclass epCls = lc->GetClass("net.minecraft.entity.player.EntityPlayer");
-            jmethodID m_getName = lc->GetMethodID(epCls, "getName", "()Ljava/lang/String;", "func_70005_c_", "e_");
-            jfieldID f_inventory = lc->GetFieldID(epCls, "inventory", "Lnet/minecraft/entity/player/InventoryPlayer;", "field_71071_by", "bi", "Lwm;");
-            jclass ipCls = lc->GetClass("net.minecraft.entity.player.InventoryPlayer");
-            jfieldID f_armorInventory = lc->GetFieldID(ipCls, "armorInventory", "[Lnet/minecraft/item/ItemStack;", "field_70460_b", "b", "[Lzx;");
-            jclass isCls = lc->GetClass("net.minecraft.item.ItemStack");
-            jmethodID m_getItem = lc->GetMethodID(isCls, "getItem", "()Lnet/minecraft/item/Item;", "func_77973_b", "b", "()Lzw;");
-            jclass iaCls = lc->GetClass("net.minecraft.item.ItemArmor");
-            jmethodID m_getColor = lc->GetMethodID(iaCls, "getColor", "(Lnet/minecraft/item/ItemStack;)I", "func_82814_b", "b", "(Lzx;)I");
-
-            if (epCls && m_getName && f_inventory && ipCls && f_armorInventory && isCls && m_getItem && iaCls && m_getColor) {
-                int len = env->GetArrayLength(array);
-                for (int i = 0; i < len; i++) {
-                  jobject player = env->GetObjectArrayElement(array, i);
-                  if (player) {
-                    if (env->IsInstanceOf(player, epCls)) {
-                      jstring jName = (jstring)env->CallObjectMethod(player, m_getName);
-                      env->ExceptionClear();
-                      if (jName) {
-                        const char *nameStr = env->GetStringUTFChars(jName, 0);
-                        if (nameStr) {
-                          std::string pName(nameStr);
-                          env->ReleaseStringUTFChars(jName, nameStr);
-                          
-                          std::string cleanName;
-                          for (size_t k = 0; k < pName.length(); ++k) {
-                            if (k + 2 < pName.length() && (unsigned char)pName[k] == 0xC2 && (unsigned char)pName[k+1] == 0xA7) {
-                              k += 2;
-                            } else if (k + 1 < pName.length() && (unsigned char)pName[k] == 0xA7) {
-                              k += 1;
-                            } else {
-                              cleanName += pName[k];
-                            }
-                          }
-                          pName = cleanName;
-                          
-                          jobject inv = env->GetObjectField(player, f_inventory);
-                          if (inv) {
-                            jobjectArray armor = (jobjectArray)env->GetObjectField(inv, f_armorInventory);
-                            if (armor) {
-                              if (env->GetArrayLength(armor) >= 4) {
-                                jobject helmet = env->GetObjectArrayElement(armor, 3);
-                                if (helmet) {
-                                  jobject item = env->CallObjectMethod(helmet, m_getItem);
-                                  env->ExceptionClear();
-                                  if (item && env->IsInstanceOf(item, iaCls)) {
-                                    int color = env->CallIntMethod(item, m_getColor, helmet);
-                                    env->ExceptionClear();
-                                    std::string teamStr = closestTeamColor(color);
-                                    if (!teamStr.empty()) {
-                                        setTeamColorSticky(pName, teamStr, true);
-                                    }
-                                  }
-                                  if (item) env->DeleteLocalRef(item);
-                                  env->DeleteLocalRef(helmet);
-                                }
-                              }
-                              env->DeleteLocalRef(armor);
-                            }
-                            env->DeleteLocalRef(inv);
-                          }
-                        }
-                        env->DeleteLocalRef(jName);
-                      }
-                    }
-                    env->DeleteLocalRef(player);
-                  }
-                }
+  if ((g_inHypixelGame || g_inReplay) && ids.players && ids.listToArray) {
+    jobject playerList = env->GetObjectField(world, ids.players);
+    if (playerList) {
+      jobjectArray array = (jobjectArray)env->CallObjectMethod(playerList, ids.listToArray);
+      if (env->ExceptionCheck())
+        env->ExceptionClear();
+      if (array) {
+        const int len = (ids.epCls && ids.epGetName) ? env->GetArrayLength(array) : 0;
+        for (int i = 0; i < len; i++) {
+          jobject player = env->GetObjectArrayElement(array, i);
+          if (!player) continue;
+          int color = 0;
+          const std::string team = env->IsInstanceOf(player, ids.epCls)
+                                       ? teamFromLeatherArmor(env, player, &color)
+                                       : std::string();
+          jstring jName = team.empty() ? nullptr
+                                       : (jstring)env->CallObjectMethod(player, ids.epGetName);
+          if (env->ExceptionCheck()) env->ExceptionClear();
+          const char *utf = jName ? env->GetStringUTFChars(jName, nullptr) : nullptr;
+          if (utf) {
+            std::string name;
+            for (const char *c = utf; *c; ++c) {  // without colour codes
+              if ((unsigned char)c[0] == 0xC2 && (unsigned char)c[1] == 0xA7 && c[2]) c += 2;
+              else if ((unsigned char)c[0] == 0xA7 && c[1]) c += 1;
+              else name += *c;
             }
+            env->ReleaseStringUTFChars(jName, utf);
+            name = TabNames::fullName(name);
+            const std::string before = teamColors().get(name);
+            if (before != team)
+              Logger::info("[Team] %s: %s from leather #%06X (was '%s', replay=%d)", name.c_str(),
+                           team.c_str(), color & 0xFFFFFF, before.c_str(), g_inReplay ? 1 : 0);
+            setTeamColorSticky(name, team, true);
+          }
+          if (jName) env->DeleteLocalRef(jName);
+          env->DeleteLocalRef(player);
+        }
             env->DeleteLocalRef(array);
           }
-        }
         env->DeleteLocalRef(playerList);
       }
-    }
   }
 
 
-  jmethodID m_getScoreboard = env->GetMethodID(
-      worldCls, "getScoreboard", "()Lnet/minecraft/scoreboard/Scoreboard;");
-  if (!m_getScoreboard) {
-    if (env->ExceptionCheck())
-      env->ExceptionClear();
-    m_getScoreboard = env->GetMethodID(
-        worldCls, "func_96441_U", "()Lnet/minecraft/scoreboard/Scoreboard;");
-  }
-  if (!m_getScoreboard) {
-    if (env->ExceptionCheck())
-      env->ExceptionClear();
-    m_getScoreboard = env->GetMethodID(worldCls, "Z", "()Lauo;");
-  }
-  if (!m_getScoreboard) {
-    env->DeleteLocalRef(world);
-    env->DeleteLocalRef(mcObj);
-    return;
-  }
-  jobject scoreboard = env->CallObjectMethod(world, m_getScoreboard);
+  jobject scoreboard = env->CallObjectMethod(world, ids.getScoreboard);
+  if (env->ExceptionCheck())
+    env->ExceptionClear();
   if (!scoreboard) {
     env->DeleteLocalRef(world);
     env->DeleteLocalRef(mcObj);
     return;
   }
-  jclass sbCls = lc->GetClass("net.minecraft.scoreboard.Scoreboard");
-  if (!sbCls) {
-    env->DeleteLocalRef(scoreboard);
-    env->DeleteLocalRef(world);
-    env->DeleteLocalRef(mcObj);
-    return;
-  }
-  jmethodID m_getPlayersTeam = env->GetMethodID(
-      sbCls, "getPlayersTeam",
-      "(Ljava/lang/String;)Lnet/minecraft/scoreboard/ScorePlayerTeam;");
-  if (!m_getPlayersTeam) {
-    if (env->ExceptionCheck())
-      env->ExceptionClear();
-    m_getPlayersTeam = env->GetMethodID(
-        sbCls, "func_96509_i",
-        "(Ljava/lang/String;)Lnet/minecraft/scoreboard/ScorePlayerTeam;");
-  }
-  if (!m_getPlayersTeam) {
-    if (env->ExceptionCheck())
-      env->ExceptionClear();
-    m_getPlayersTeam =
-        env->GetMethodID(sbCls, "h", "(Ljava/lang/String;)Laul;");
-  }
-  if (!m_getPlayersTeam) {
-    env->DeleteLocalRef(scoreboard);
-    env->DeleteLocalRef(world);
-    env->DeleteLocalRef(mcObj);
-    return;
-  }
-
-  jclass teamCls = lc->GetClass("net.minecraft.scoreboard.ScorePlayerTeam");
-  if (!teamCls)
-    return;
-
-  auto oldReporter = Lunar::reporter;
-  Lunar::reporter = nullptr;
-
-  jmethodID m_getPrefix = lc->GetMethodID(
-      teamCls, "getColorPrefix", "()Ljava/lang/String;", "func_96668_e", "c");
-  if (!m_getPrefix) {
-    if (env->ExceptionCheck()) env->ExceptionClear();
-    m_getPrefix = lc->FindMethodBySignature(teamCls, "()Ljava/lang/String;");
-  }
-
-  jmethodID m_getSuffix = lc->GetMethodID(
-      teamCls, "getColorSuffix", "()Ljava/lang/String;", "func_96663_f", "d");
-  if (!m_getSuffix) {
-    if (env->ExceptionCheck()) env->ExceptionClear();
-  }
-  (void)m_getSuffix; // resolved for completeness but only prefix is used below
-
-  Lunar::reporter = oldReporter;
+  const jmethodID m_getPlayersTeam = ids.getPlayersTeam;
+  const jmethodID m_getPrefix = ids.getPrefix;
 
   static auto lastDbg = std::chrono::steady_clock::now();
   auto now = std::chrono::steady_clock::now();
@@ -863,12 +746,12 @@ void updateTeamsFromScoreboard() {
     dbg << "inReplay=" << (g_inReplay ? 1 : 0)
         << " inGame=" << (g_inHypixelGame ? 1 : 0)
         << " onlinePlayers=" << g_onlinePlayers.size()
-        << " helmetResolved=" << g_helmetTeamSet.size()
-        << " teamColorEntries=" << g_playerTeamColor.size() << std::endl;
+        << " helmetResolved=" << teamColors().authoritativeCount()
+        << " teamColorEntries=" << teamColors().size() << std::endl;
   }
 
   for (const std::string &name : g_onlinePlayers) {
-    jstring jn = env->NewStringUTF(name.c_str());
+    jstring jn = env->NewStringUTF(TabNames::profileName(name).c_str());
     jobject team = env->CallObjectMethod(scoreboard, m_getPlayersTeam, jn);
     if (team) {
       jstring pref = nullptr;
@@ -897,12 +780,14 @@ void updateTeamsFromScoreboard() {
             for (size_t i = 0; u[i]; ++i) {
               if (u[i] == 0xC2 && u[i + 1] == 0xA7 && u[i + 2]) {
                 char c = (char)tolower(u[i + 2]);
-                if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-                  code = c;
+                if (((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) &&
+                    isRealBedwarsTeam(teamFromColorCode(c))) {
+                  code = c;  // only team colors count (skip e.g. trailing 7)
                 }
               } else if (u[i] == 0xA7 && u[i + 1]) {
                 char c = (char)tolower(u[i + 1]);
-                if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+                if (((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) &&
+                    isRealBedwarsTeam(teamFromColorCode(c))) {
                   code = c;
                 }
               }
@@ -934,6 +819,14 @@ void updateTeamsFromScoreboard() {
       if (shouldDbg) dbg << "Player: " << name << " -> NO TEAM OBJECT FOUND" << std::endl;
     }
     env->DeleteLocalRef(jn);
+
+    if (g_inReplay && !teamColors().contains(name)) {
+      const std::string tabTeam = resolveTeamFromTabList(name);
+      if (isRealBedwarsTeam(tabTeam)) {
+        setTeamColorSticky(name, tabTeam);
+        Logger::info("[Team] %s: %s from the replay tab list", name.c_str(), tabTeam.c_str());
+      }
+    }
   }
   env->DeleteLocalRef(scoreboard);
   env->DeleteLocalRef(world);
@@ -965,12 +858,14 @@ std::string resolveTeamForNameEx(JNIEnv *env, const std::string &name,
           for (size_t i = 0; u[i]; ++i) {
             if (u[i] == 0xC2 && u[i + 1] == 0xA7 && u[i + 2]) {
               char c = (char)tolower(u[i + 2]);
-              if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-                code = c;
+              if (((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) &&
+                  isRealBedwarsTeam(teamFromColorCode(c))) {
+                code = c;  // only team colors count (skip e.g. trailing 7)
               }
             } else if (u[i] == 0xA7 && u[i + 1]) {
               char c = (char)tolower(u[i + 1]);
-              if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+              if (((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) &&
+                  isRealBedwarsTeam(teamFromColorCode(c))) {
                 code = c;
               }
             }
@@ -1001,10 +896,9 @@ std::string resolveTeamForName(const std::string &name) {
   }
 
   {
-    std::lock_guard<std::recursive_mutex> lock(g_statsMutex);
-    auto itT = g_playerTeamColor.find(name);
-    if (itT != g_playerTeamColor.end() && !itT->second.empty()) {
-      return itT->second;
+    std::string known = teamColors().get(name);
+    if (!known.empty()) {
+      return known;
     }
   }
 
@@ -1014,33 +908,29 @@ std::string resolveTeamForName(const std::string &name) {
   if (!mcCls)
     return std::string();
 
-  jmethodID m_getMc = env->GetStaticMethodID(
-      mcCls, "getMinecraft", "()Lnet/minecraft/client/Minecraft;");
+  jmethodID m_getMc = Remap::staticMethodID(env, mcCls, "getMinecraft", "()Lnet/minecraft/client/Minecraft;");
   if (!m_getMc) {
     if (env->ExceptionCheck()) env->ExceptionClear();
-    m_getMc = env->GetStaticMethodID(mcCls, "func_71410_x",
-                                     "()Lnet/minecraft/client/Minecraft;");
+    m_getMc = Remap::staticMethodID(env, mcCls, "func_71410_x", "()Lnet/minecraft/client/Minecraft;");
   }
   if (!m_getMc) {
     if (env->ExceptionCheck()) env->ExceptionClear();
-    m_getMc = env->GetStaticMethodID(mcCls, "A", "()Lave;");
+    m_getMc = Remap::staticMethodID(env, mcCls, "A", "()Lave;");
   }
   if (!m_getMc) {
     if (env->ExceptionCheck()) env->ExceptionClear();
   }
 
-  jfieldID theMc = env->GetStaticFieldID(mcCls, "theMinecraft",
-                                         "Lnet/minecraft/client/Minecraft;");
+  jfieldID theMc = Remap::staticFieldID(env, mcCls, "theMinecraft", "Lnet/minecraft/client/Minecraft;");
   if (!theMc) {
     if (env->ExceptionCheck())
       env->ExceptionClear();
-    theMc = env->GetStaticFieldID(mcCls, "field_71432_P",
-                                  "Lnet/minecraft/client/Minecraft;");
+    theMc = Remap::staticFieldID(env, mcCls, "field_71432_P", "Lnet/minecraft/client/Minecraft;");
   }
   if (!theMc) {
     if (env->ExceptionCheck())
       env->ExceptionClear();
-    theMc = env->GetStaticFieldID(mcCls, "S", "Lave;");
+    theMc = Remap::staticFieldID(env, mcCls, "S", "Lave;");
   }
   if (!theMc) {
     if (env->ExceptionCheck())
@@ -1055,18 +945,16 @@ std::string resolveTeamForName(const std::string &name) {
   if (!mcObj)
     return std::string();
 
-  jfieldID f_world = env->GetFieldID(
-      mcCls, "theWorld", "Lnet/minecraft/client/multiplayer/WorldClient;");
+  jfieldID f_world = Remap::fieldID(env, mcCls, "theWorld", "Lnet/minecraft/client/multiplayer/WorldClient;");
   if (!f_world) {
     if (env->ExceptionCheck())
       env->ExceptionClear();
-    f_world = env->GetFieldID(mcCls, "field_71441_e",
-                              "Lnet/minecraft/client/multiplayer/WorldClient;");
+    f_world = Remap::fieldID(env, mcCls, "field_71441_e", "Lnet/minecraft/client/multiplayer/WorldClient;");
   }
   if (!f_world) {
     if (env->ExceptionCheck())
       env->ExceptionClear();
-    f_world = env->GetFieldID(mcCls, "f", "Lbdb;");
+    f_world = Remap::fieldID(env, mcCls, "f", "Lbdb;");
   }
   jobject world = f_world ? env->GetObjectField(mcObj, f_world) : nullptr;
 

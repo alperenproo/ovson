@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <iostream>
 #include <jni.h>
 #include <jvmti.h>
@@ -12,6 +13,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include "Utils/Remap.h"
 
 class Lunar {
 public:
@@ -69,11 +71,11 @@ public:
     static jmethodID s_bindTex = nullptr;
     if (!s_glCls) {
       jclass cls = l->GetClass("net.minecraft.client.renderer.GlStateManager");
-      if (!cls) cls = env->FindClass("bfl");
+      if (!cls) cls = (Remap::active() ? nullptr : env->FindClass("bfl"));
       if (env->ExceptionCheck()) env->ExceptionClear();
       if (cls) {
         s_glCls = (jclass)env->NewGlobalRef(cls);
-        s_bindTex = l->GetStaticMethodID(s_glCls, "bindTexture", "(I)V", "func_179144_i", "p");
+        s_bindTex = l->GetStaticMethodID(s_glCls, "bindTexture", "(I)V", "func_179144_i", "i");
         if (!s_bindTex) {
           s_bindTex = l->FindMethodBySignature(s_glCls, "(I)V", true);
           if (env->ExceptionCheck()) env->ExceptionClear();
@@ -145,7 +147,6 @@ public:
             env->DeleteLocalRef(jpath);
           }
         }
-        // Also check toString() as backup
         if (!isSga && !f_path) {
           jmethodID m_toString = env->GetMethodID(locCls, "toString", "()Ljava/lang/String;");
           if (m_toString) {
@@ -181,6 +182,12 @@ public:
     JNIEnv *env = getEnv();
     if (!env || !cls || !jvmti)
       return nullptr;
+
+    std::string runtimeSig;
+    if (Remap::active() && sig) {
+      runtimeSig = Remap::descriptor(env, sig);
+      sig = runtimeSig.c_str();
+    }
 
     jint fieldCount = 0;
     jfieldID *fields = nullptr;
@@ -262,7 +269,15 @@ public:
   Lunar() : vm(nullptr), jvmti(nullptr) {}
 
   JNIEnv *getEnv() {
-    if (isCleaningUp() || !vm)
+    if (isCleaningUp())
+      return nullptr;
+    return attachEnv();
+  }
+
+  JNIEnv *getEnvForCleanup() { return attachEnv(); }
+
+  JNIEnv *attachEnv() {
+    if (!vm)
       return nullptr;
     JNIEnv *env = nullptr;
     jint res = vm->GetEnv((void **)&env, JNI_VERSION_1_6);
@@ -271,8 +286,10 @@ public:
       args.version = JNI_VERSION_1_6;
       args.name = (char *)"OVson-Thread";
       args.group = NULL;
-      if (vm->AttachCurrentThread((void **)&env, &args) != JNI_OK) {
-        return nullptr;
+      if (vm->AttachCurrentThreadAsDaemon((void **)&env, &args) != JNI_OK) {
+        if (vm->AttachCurrentThread((void **)&env, &args) != JNI_OK) {
+          return nullptr;
+        }
       }
     }
     if (env && !jvmti) {
@@ -384,7 +401,7 @@ public:
         {"net.minecraft.world.chunk.storage.ExtendedBlockStorage", "amz"},
         {"net.minecraft.client.network.NetHandlerPlayClient", "bcy"},
         {"net.minecraft.client.network.NetworkPlayerInfo", "bdc"},
-        {"net.minecraft.network.NetworkManager", "ej"},
+        {"net.minecraft.network.NetworkManager", "ek"},
         {"net.minecraft.client.multiplayer.ServerData", "bde"},
         {"net.minecraft.client.multiplayer.PlayerControllerMP", "bda"},
         {"net.minecraft.scoreboard.Scoreboard", "auo"},
@@ -400,8 +417,9 @@ public:
         {"net.minecraft.client.renderer.entity.RenderManager", "biu"},
         {"net.minecraft.client.renderer.entity.RendererLivingEntity", "bjl"},
         {"net.minecraft.client.renderer.RenderGlobal", "bfr"},
-        {"net.minecraft.client.renderer.EntityRenderer", "bfb"},
-        {"net.minecraft.client.renderer.ActiveRenderInfo", "axs"},
+        {"net.minecraft.client.renderer.EntityRenderer", "bfk"},
+        {"net.minecraft.util.Session", "avm"},
+        {"net.minecraft.client.renderer.ActiveRenderInfo", "auz"},
         {"net.minecraft.client.renderer.GlStateManager", "bfl"},
         {"net.minecraft.client.renderer.Tessellator", "bfx"},
         {"net.minecraft.client.renderer.WorldRenderer", "bfd"},
@@ -427,14 +445,14 @@ public:
         {"net.minecraft.block.Block", "afh"},
         {"net.minecraft.block.BlockBed", "afg"},
         {"net.minecraft.item.ItemStack", "zx"},
-        {"net.minecraft.item.ItemArmor", "yv"},
+        {"net.minecraft.item.ItemArmor", "yj"},
         {"net.minecraft.item.Item", "zw"},
-        {"net.minecraft.item.ItemBow", "zp"},
+        {"net.minecraft.item.ItemBow", "yt"},
         {"net.minecraft.event.HoverEvent", "ew"},
         {"net.minecraft.event.HoverEvent$Action", "ew$a"},
-        {"net.minecraft.network.play.server.S38PacketPlayerListItem", "ja"},
-        {"net.minecraft.network.play.server.S0CPacketSpawnPlayer", "ik"},
-        {"net.minecraft.network.play.server.S1CPacketEntityMetadata", "id"},
+        {"net.minecraft.network.play.server.S38PacketPlayerListItem", "gz"},
+        {"net.minecraft.network.play.server.S0CPacketSpawnPlayer", "fp"},
+        {"net.minecraft.network.play.server.S1CPacketEntityMetadata", "hk"},
         {"net.minecraft.network.play.server.S3EPacketTeams", "hr"},
     };
     return s_notchMap;
@@ -477,6 +495,30 @@ public:
     auto it = classes.find(className);
     if (it != classes.end())
       return it->second;
+
+    if (Remap::active() && className.rfind("java.", 0) != 0 &&
+        className.rfind("javax.", 0) != 0) {
+      if (className.find('.') == std::string::npos)
+        return nullptr;
+      const std::string runtime = Remap::className(env, className);
+      auto rit = classes.find(runtime);
+      if (rit != classes.end()) {
+        classes[className] = rit->second;
+        return rit->second;
+      }
+      jclass local = Remap::loadClass(env, runtime);
+      if (local) {
+        jclass globalCls = (jclass)env->NewGlobalRef(local);
+        env->DeleteLocalRef(local);
+        classes[className] = globalCls;
+        if (runtime != className) classes[runtime] = globalCls;
+        return globalCls;
+      }
+      if (className.rfind("net.minecraft.", 0) == 0 || getNotchMap().count(className)) {
+        Remap::reportMissingClass(className);
+        return nullptr;
+      }
+    }
 
     const auto& nmap = getNotchMap();
 
@@ -522,13 +564,63 @@ public:
     return nullptr;
   }
 
+
   jfieldID GetFieldID(jclass cls, const char *name, const char *sig,
+                      const char *srgName = nullptr, const char *notchName = nullptr,
+                      const char *notchSig = nullptr) {
+    return (jfieldID)cachedMember('f', cls, name, sig, srgName, notchName, notchSig, [&] {
+      return (void *)lookupGetFieldID(cls, name, sig, srgName, notchName, notchSig);
+    });
+  }
+  jfieldID GetStaticFieldID(jclass cls, const char *name, const char *sig,
+                            const char *srgName = nullptr, const char *notchName = nullptr,
+                            const char *notchSig = nullptr) {
+    return (jfieldID)cachedMember('F', cls, name, sig, srgName, notchName, notchSig, [&] {
+      return (void *)lookupGetStaticFieldID(cls, name, sig, srgName, notchName, notchSig);
+    });
+  }
+  jmethodID GetMethodID(jclass cls, const char *name, const char *sig,
+                        const char *srgName = nullptr, const char *notchName = nullptr,
+                        const char *notchSig = nullptr) {
+    return (jmethodID)cachedMember('m', cls, name, sig, srgName, notchName, notchSig, [&] {
+      return (void *)lookupGetMethodID(cls, name, sig, srgName, notchName, notchSig);
+    });
+  }
+  jmethodID GetStaticMethodID(jclass cls, const char *name, const char *sig,
+                              const char *srgName = nullptr, const char *notchName = nullptr,
+                              const char *notchSig = nullptr) {
+    return (jmethodID)cachedMember('M', cls, name, sig, srgName, notchName, notchSig, [&] {
+      return (void *)lookupGetStaticMethodID(cls, name, sig, srgName, notchName, notchSig);
+    });
+  }
+
+  jfieldID lookupGetFieldID(jclass cls, const char *name, const char *sig,
                       const char *srgName = nullptr,
                       const char *notchName = nullptr,
                       const char *notchSig = nullptr) {
     JNIEnv *env = getEnv();
     if (!env || !cls)
       return nullptr;
+    if (Remap::active()) {
+      std::string rName, rSig;
+      if (Remap::member(env, cls, true, name, srgName, sig, rName, rSig)) {
+        jfieldID r = env->GetFieldID(cls, rName.c_str(), rSig.c_str());
+        if (env->ExceptionCheck())
+          env->ExceptionClear();
+        if (r)
+          return r;
+        Remap::reportTranslatedMiss(name, rName, rSig);
+      } else if (sig) {
+        const std::string rDesc = Remap::descriptor(env, sig);
+        if (rDesc != sig) {
+          jfieldID r = env->GetFieldID(cls, name, rDesc.c_str());
+          if (env->ExceptionCheck())
+            env->ExceptionClear();
+          if (r)
+            return r;
+        }
+      }
+    }
     jfieldID fid = env->GetFieldID(cls, name, sig);
     if (!fid && srgName) {
       if (env->ExceptionCheck())
@@ -562,13 +654,33 @@ public:
     return fid;
   }
 
-  jfieldID GetStaticFieldID(jclass cls, const char *name, const char *sig,
+  jfieldID lookupGetStaticFieldID(jclass cls, const char *name, const char *sig,
                             const char *srgName = nullptr,
                             const char *notchName = nullptr,
                             const char *notchSig = nullptr) {
     JNIEnv *env = getEnv();
     if (!env || !cls)
       return nullptr;
+    if (Remap::active()) {
+      std::string rName, rSig;
+      if (Remap::member(env, cls, true, name, srgName, sig, rName, rSig)) {
+        jfieldID r = env->GetStaticFieldID(cls, rName.c_str(), rSig.c_str());
+        if (env->ExceptionCheck())
+          env->ExceptionClear();
+        if (r)
+          return r;
+        Remap::reportTranslatedMiss(name, rName, rSig);
+      } else if (sig) {
+        const std::string rDesc = Remap::descriptor(env, sig);
+        if (rDesc != sig) {
+          jfieldID r = env->GetStaticFieldID(cls, name, rDesc.c_str());
+          if (env->ExceptionCheck())
+            env->ExceptionClear();
+          if (r)
+            return r;
+        }
+      }
+    }
     jfieldID fid = env->GetStaticFieldID(cls, name, sig);
     if (!fid && srgName) {
       if (env->ExceptionCheck())
@@ -602,13 +714,33 @@ public:
     return fid;
   }
 
-  jmethodID GetMethodID(jclass cls, const char *name, const char *sig,
+  jmethodID lookupGetMethodID(jclass cls, const char *name, const char *sig,
                         const char *srgName = nullptr,
                         const char *notchName = nullptr,
                         const char *notchSig = nullptr) {
     JNIEnv *env = getEnv();
     if (!env || !cls)
       return nullptr;
+    if (Remap::active()) {
+      std::string rName, rSig;
+      if (Remap::member(env, cls, false, name, srgName, sig, rName, rSig)) {
+        jmethodID r = env->GetMethodID(cls, rName.c_str(), rSig.c_str());
+        if (env->ExceptionCheck())
+          env->ExceptionClear();
+        if (r)
+          return r;
+        Remap::reportTranslatedMiss(name, rName, rSig);
+      } else if (sig) {
+        const std::string rDesc = Remap::descriptor(env, sig);
+        if (rDesc != sig) {
+          jmethodID r = env->GetMethodID(cls, name, rDesc.c_str());
+          if (env->ExceptionCheck())
+            env->ExceptionClear();
+          if (r)
+            return r;
+        }
+      }
+    }
     jmethodID mid = env->GetMethodID(cls, name, sig);
     if (!mid && srgName) {
       if (env->ExceptionCheck())
@@ -642,13 +774,33 @@ public:
     return mid;
   }
 
-  jmethodID GetStaticMethodID(jclass cls, const char *name, const char *sig,
+  jmethodID lookupGetStaticMethodID(jclass cls, const char *name, const char *sig,
                               const char *srgName = nullptr,
                               const char *notchName = nullptr,
                               const char *notchSig = nullptr) {
     JNIEnv *env = getEnv();
     if (!env || !cls)
       return nullptr;
+    if (Remap::active()) {
+      std::string rName, rSig;
+      if (Remap::member(env, cls, false, name, srgName, sig, rName, rSig)) {
+        jmethodID r = env->GetStaticMethodID(cls, rName.c_str(), rSig.c_str());
+        if (env->ExceptionCheck())
+          env->ExceptionClear();
+        if (r)
+          return r;
+        Remap::reportTranslatedMiss(name, rName, rSig);
+      } else if (sig) {
+        const std::string rDesc = Remap::descriptor(env, sig);
+        if (rDesc != sig) {
+          jmethodID r = env->GetStaticMethodID(cls, name, rDesc.c_str());
+          if (env->ExceptionCheck())
+            env->ExceptionClear();
+          if (r)
+            return r;
+        }
+      }
+    }
     jmethodID mid = env->GetStaticMethodID(cls, name, sig);
     if (!mid && srgName) {
       if (env->ExceptionCheck())
@@ -792,9 +944,86 @@ public:
   void Cleanup() {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     classes.clear();
+    clearMemberCache();
   }
 
 private:
+  struct MemberEntry {
+    jweak cls;  // the class the ID belongs to
+    void *id;   // nullptr = not found
+  };
+
+  template <class Lookup>
+  void *cachedMember(char kind, jclass cls, const char *name, const char *sig,
+                     const char *srgName, const char *notchName, const char *notchSig,
+                     Lookup lookup) {
+    JNIEnv *env = getEnv();
+    if (!env || !cls || !name)
+      return nullptr;
+    if (env->GetObjectRefType(cls) != JNIGlobalRefType)
+      return lookup();
+
+    char ptr[24];
+    snprintf(ptr, sizeof(ptr), "%p", (void *)cls);
+    std::string key;
+    key.reserve(96);
+    key += kind;
+    key += ptr;
+    for (const char *part : {name, sig, srgName, notchName, notchSig}) {
+      key += '';
+      if (part) key += part;
+    }
+
+    {
+      std::lock_guard<std::mutex> lock(m_memberMutex);
+      auto it = m_memberCache.find(key);
+      if (it != m_memberCache.end()) {
+        if (env->IsSameObject(it->second.cls, cls)) {
+          if (!it->second.id && reporter)
+            reporter("Â§" "cFAILED: Â§" "f" + std::string(name) + " (cached)");
+          return it->second.id;
+        }
+        env->DeleteWeakGlobalRef(it->second.cls);  // handle reused by another class
+        m_memberCache.erase(it);
+      }
+    }
+
+    void *id = lookup();
+    if (env->ExceptionCheck())
+      env->ExceptionClear();
+    if (!id && Remap::active())
+      Remap::reportMissingMember(env, cls, kind, name, sig);
+    jweak weak = env->NewWeakGlobalRef(cls);
+    if (weak) {
+      std::lock_guard<std::mutex> lock(m_memberMutex);
+      auto ins = m_memberCache.emplace(key, MemberEntry{weak, id});
+      if (!ins.second)
+        env->DeleteWeakGlobalRef(weak);  // another thread was first
+    }
+    return id;
+  }
+
+  void clearMemberCache() {
+    std::lock_guard<std::mutex> lock(m_memberMutex);
+    JNIEnv *env = vm ? getEnvNoAttach() : nullptr;
+    if (env) {
+      for (auto &e : m_memberCache)
+        env->DeleteWeakGlobalRef(e.second.cls);
+    }
+    m_memberCache.clear();
+  }
+
+  /** The current thread's env if it is attached (cleanup must not attach). */
+  JNIEnv *getEnvNoAttach() {
+    JNIEnv *env = nullptr;
+    if (!vm || vm->GetEnv((void **)&env, JNI_VERSION_1_6) != JNI_OK)
+      return nullptr;
+    return env;
+  }
+
+  std::unordered_map<std::string, MemberEntry> m_memberCache;
+  std::mutex m_memberMutex;
+
   std::unordered_map<std::string, jclass> classes;
   std::recursive_mutex m_mutex;
 };

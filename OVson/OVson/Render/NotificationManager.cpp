@@ -31,20 +31,20 @@ NotificationManager *NotificationManager::getInstance() {
 DWORD Notification::getTitleColor() const {
   switch (type) {
   case NotificationType::Success:
-    return 0xFF00FF55; // Vibrant Green
+    return 0xFF34D399;
   case NotificationType::Error:
-    return 0xFFFF3333; // Vibrant Red
+    return 0xFFF87171;
   case NotificationType::Warning:
-    return 0xFFFFCC00; // Bright Yellow
+    return 0xFFFBBF24;
   case NotificationType::Info:
-    return Config::getThemeColor();
+    return Config::getThemeColor() | 0xFF000000;
   default:
     return 0xFFFFFFFF;
   }
 }
 
 DWORD Notification::getBodyColor() const {
-  return 0xFFE0E0E0; // Light White
+  return 0xFFE0E0E0;
 }
 
 void NotificationManager::add(const std::string &title,
@@ -154,7 +154,6 @@ std::vector<Line> wrapSegments(const std::vector<Render::NotificationSegment> &s
       pushPiece(lines, current, width, segment.text, segment.color, whole);
       continue;
     }
-    // Too wide and it has spaces to break on.
     std::size_t start = 0;
     while (start < segment.text.size()) {
       std::size_t space = segment.text.find(' ', start);
@@ -181,6 +180,8 @@ void NotificationManager::render(HDC hdc) {
   if (m_notifications.empty())
     return;
 
+  GlGuard::GlTextureGuard _gTex;
+
   if (!m_fontInit || !g_notifyFont.isInitialized()) {
     if (g_notifyFont.init(hdc)) {
       m_fontInit = true;
@@ -193,7 +194,8 @@ void NotificationManager::render(HDC hdc) {
   float dt = RenderHook::getDelta();
 
   GlGuard::GlAttribGuard  _gAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT |
-                                    GL_DEPTH_BUFFER_BIT | GL_SCISSOR_BIT);
+                                    GL_DEPTH_BUFFER_BIT | GL_SCISSOR_BIT |
+                                    GL_TEXTURE_BIT | GL_CURRENT_BIT);
 
   glDisable(GL_TEXTURE_2D);
   glDisable(GL_LIGHTING);
@@ -234,34 +236,40 @@ void NotificationManager::render(HDC hdc) {
   GlGuard::GlMatrixGuard  _gMv(GL_MODELVIEW);
   glLoadIdentity();
 
-  const float padding   = 22.0f;
-  const float notifBaseH = 62.0f;
-  const float radius    = 12.0f;
-  const float textPadL  = 18.0f;   // text starts this far in from left
-  const float gap       = 10.0f;
-  const float revealDur = 0.35f;
-  const float hideDur   = 0.30f;
+  const float padding    = 22.0f;
+  const float radius     = 10.0f;
+  const float iconCx     = 26.0f;
+  const float textPadL   = 46.0f;
+  const float titleScale = 0.48f;
+  const float bodyScale  = 0.43f;
+  const float bodyFactor = bodyScale / 0.5f;
+  const float titleCy    = 22.0f;
+  const float bodyCy0    = 40.0f;
+  const float bodyLineH  = 15.0f;
+  const float gap        = 10.0f;
+  const float revealDur  = 0.35f;
+  const float hideDur    = 0.30f;
+  auto textTop = [](float cy, float s) { return std::round(cy - 23.5f * s); };
 
   float yPos = sh - padding;
 
   for (auto it = m_notifications.begin(); it != m_notifications.end();) {
-    float titleW = g_notifyFont.getStringWidth(it->title);
+    float titleW = g_notifyFont.getStringWidth(it->title) * (titleScale / 0.5f);
     const std::vector<Render::NotificationSegment> body =
         it->segments.empty()
-            ? std::vector<Render::NotificationSegment>{{it->message, 0xFFC8C8D0}}
+            ? std::vector<Render::NotificationSegment>{{it->message, 0xFFA8ADB8}}
             : it->segments;
     const std::vector<Line> bodyLines = wrapSegments(body);
     float msgW = 0.0f;
     for (const auto &line : bodyLines) {
       float lineW = 0.0f;
       for (const auto &segment : line)
-        lineW += g_notifyFont.getStringWidth(segment.text);
+        lineW += g_notifyFont.getStringWidth(segment.text) * bodyFactor;
       if (lineW > msgW) msgW = lineW;
     }
-    const float notifH =
-        notifBaseH + static_cast<float>(bodyLines.size() - 1) * kLineHeight;
+    const float notifH = bodyCy0 + static_cast<float>(bodyLines.size() - 1) * bodyLineH + 18.0f;
     float maxContentW = (titleW > msgW) ? titleW : msgW;
-    float notifW = textPadL + maxContentW + 22.0f;
+    float notifW = textPadL + maxContentW + 20.0f;
     if (notifW < 280.0f) notifW = 280.0f;
     if (notifW > 460.0f) notifW = 460.0f;
 
@@ -269,8 +277,8 @@ void NotificationManager::render(HDC hdc) {
 
     float life = it->timer / it->duration;
     float alpha = 1.0f;
-    float slide = 1.0f;   // 0 = off-screen right, 1 = at rest
-    float scale = 1.0f;   // 0.96..1.0 — subtle pop on enter
+    float slide = 1.0f;
+    float scale = 1.0f;
 
     if (it->timer < revealDur) {
       float t = it->timer / revealDur;
@@ -299,57 +307,107 @@ void NotificationManager::render(HDC hdc) {
     float drawX = x + (notifW - drawW);
     float drawY = y + (notifH - drawH) / 2.0f;
 
-    DWORD accent = it->getTitleColor();
+    const DWORD accent = it->getTitleColor() | 0xFF000000;
 
     glDisable(GL_TEXTURE_2D);
 
-    {
-      const int   kSteps    = 16;
-      const float kStepSpread = 1.0f;
-      const float kBaseAlpha  = 0.045f;
-      const float kFalloff    = 0.85f;   // exponential decay per step
-      float a = kBaseAlpha;
-      for (int s = 0; s < kSteps; ++s) {
-        float spread = (s + 1) * kStepSpread;
-        RenderUtils::drawRoundedRect(
-            drawX - spread, drawY - spread + 3.0f,
-            drawW + 2 * spread, drawH + 2 * spread,
-            radius + spread,
-            0x000000, a * alpha);
-        a *= kFalloff;
-      }
-    }
+    RenderUtils::drawRoundedRect(drawX - 6.0f, drawY - 3.0f, drawW + 12.0f,
+                                 drawH + 12.0f, radius + 5.0f, 0xFF000000,
+                                 0.08f * alpha);
+    RenderUtils::drawRoundedRect(drawX - 3.0f, drawY - 1.0f, drawW + 6.0f,
+                                 drawH + 6.0f, radius + 2.5f, 0xFF000000,
+                                 0.16f * alpha);
+    RenderUtils::drawRoundedRect(drawX - 1.0f, drawY + 1.0f, drawW + 2.0f,
+                                 drawH + 2.0f, radius + 1.0f, 0xFF000000,
+                                 0.26f * alpha);
+    RenderUtils::drawGlow(drawX, drawY, drawW, drawH, radius, accent,
+                          0.07f * alpha);
 
     RenderUtils::drawRoundedRect(drawX, drawY, drawW, drawH, radius,
-                                  0xFF10131C, 0.95f * alpha);
+                                 0xFF0D0E12, 0.95f * alpha);
+    RenderUtils::drawRoundedOutline(drawX, drawY, drawW, drawH, radius, 1.0f,
+                                    0xFFFFFFFF, 0.07f * alpha);
 
-    RenderUtils::drawRoundedRect(drawX, drawY, drawW, drawH * 0.48f, radius,
-                                  0xFFFFFFFF, 0.05f * alpha);
+    RenderUtils::drawGlow(drawX + 5.0f, drawY + 12.0f, 2.5f, drawH - 24.0f,
+                          1.25f, accent, 0.20f * alpha);
+    RenderUtils::drawRoundedRect(drawX + 5.0f, drawY + 12.0f, 2.5f,
+                                 drawH - 24.0f, 1.25f, accent, alpha);
 
-    float progress = 1.0f - life;
-    if (progress > 0) {
-      float pillW = (drawW - 28.0f) * progress;
-      RenderUtils::drawRoundedRect(drawX + 14, drawY + drawH - 6, pillW, 2.0f,
-                                    1.0f, accent, 0.85f * alpha);
+    const float bx = drawX + iconCx;
+    const float by = drawY + titleCy;
+    RenderUtils::drawCircle(bx, by, 10.0f, accent, 0.16f * alpha);
+    {
+      glDisable(GL_TEXTURE_2D);
+      glEnable(GL_LINE_SMOOTH);
+      glEnable(GL_POINT_SMOOTH);
+      glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
+      glLineWidth(1.8f);
+      glPointSize(2.4f);
+      const float r = ((accent >> 16) & 0xFF) / 255.0f;
+      const float g = ((accent >> 8) & 0xFF) / 255.0f;
+      const float b = (accent & 0xFF) / 255.0f;
+      glColor4f(r, g, b, alpha);
+      switch (it->type) {
+      case NotificationType::Success:
+        glBegin(GL_LINE_STRIP);
+        glVertex2f(bx - 4.0f, by + 0.2f);
+        glVertex2f(bx - 1.2f, by + 3.0f);
+        glVertex2f(bx + 4.2f, by - 3.2f);
+        glEnd();
+        break;
+      case NotificationType::Error:
+        glBegin(GL_LINES);
+        glVertex2f(bx - 3.4f, by - 3.4f); glVertex2f(bx + 3.4f, by + 3.4f);
+        glVertex2f(bx + 3.4f, by - 3.4f); glVertex2f(bx - 3.4f, by + 3.4f);
+        glEnd();
+        break;
+      case NotificationType::Warning:
+        glBegin(GL_LINES);
+        glVertex2f(bx, by - 4.5f); glVertex2f(bx, by + 1.2f);
+        glEnd();
+        glBegin(GL_POINTS);
+        glVertex2f(bx, by + 4.2f);
+        glEnd();
+        break;
+      default:
+        glBegin(GL_LINES);
+        glVertex2f(bx, by - 1.2f); glVertex2f(bx, by + 4.5f);
+        glEnd();
+        glBegin(GL_POINTS);
+        glVertex2f(bx, by - 4.2f);
+        glEnd();
+        break;
+      }
+      glDisable(GL_POINT_SMOOTH);
+      glDisable(GL_LINE_SMOOTH);
+      glLineWidth(1.0f);
+      glPointSize(1.0f);
     }
 
+    const float progress = 1.0f - life;
+    const float barX = drawX + textPadL;
+    const float barW = drawW - textPadL - 16.0f;
+    const float barY = drawY + drawH - 7.0f;
+    RenderUtils::drawRoundedRect(barX, barY, barW, 2.0f, 1.0f, 0xFFFFFFFF,
+                                 0.06f * alpha);
+    if (progress > 0.0f)
+      RenderUtils::drawRoundedRect(barX, barY, barW * progress, 2.0f, 1.0f,
+                                   accent, 0.70f * alpha);
+
     glEnable(GL_TEXTURE_2D);
 
-    float textX = drawX + textPadL;
-    glDisable(GL_TEXTURE_2D);
-    RenderUtils::drawCircle(textX, drawY + 19.0f, 2.5f, accent, alpha);
-    glEnable(GL_TEXTURE_2D);
-    g_notifyFont.drawString(textX + 8.0f, drawY + 13.0f, it->title,
-                            applyAlpha(accent, alpha));
-    float lineY = drawY + 33.0f;
+    const float textX = drawX + textPadL;
+    g_notifyFont.drawString(textX, textTop(drawY + titleCy, titleScale), it->title,
+                            applyAlpha(0xFFE6E8EC, alpha), titleScale);
+    float lineCy = drawY + bodyCy0;
     for (const auto &line : bodyLines) {
       float segmentX = textX;
       for (const auto &segment : line) {
-        g_notifyFont.drawString(segmentX, lineY, segment.text,
-                                applyAlpha(segment.color, alpha));
-        segmentX += g_notifyFont.getStringWidth(segment.text);
+        g_notifyFont.drawString(segmentX, textTop(lineCy, bodyScale), segment.text,
+                                applyAlpha(segment.color, alpha), bodyScale);
+        segmentX += g_notifyFont.getStringWidth(segment.text) * bodyFactor;
       }
-      lineY += kLineHeight;
+      lineCy += bodyLineH;
     }
 
     glDisable(GL_TEXTURE_2D);
@@ -357,7 +415,5 @@ void NotificationManager::render(HDC hdc) {
     yPos -= gap;
     ++it;
   }
-
-  glBindTexture(GL_TEXTURE_2D, 0);
 }
 } // namespace Render

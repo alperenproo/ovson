@@ -192,7 +192,7 @@ void PacketHook::update() {
     env->DeleteLocalRef(theWorld);
 
     if (!getNetHandler) {
-        getNetHandler = lc->GetMethodID(mcCls, "getNetHandler", "()Lnet/minecraft/client/network/NetHandlerPlayClient;", "func_147114_u", "ay", "()Lbcy;");
+        getNetHandler = lc->GetMethodID(mcCls, "getNetHandler", "()Lnet/minecraft/client/network/NetHandlerPlayClient;", "func_147114_u", "u", "()Lbcy;");
         if (!getNetHandler) {
             if (env->ExceptionCheck()) env->ExceptionClear();
             getNetHandler = lc->FindMethodBySignature(mcCls, "()Lnet/minecraft/client/network/NetHandlerPlayClient;");
@@ -589,7 +589,7 @@ void PacketHook::uninstall() {
         return;
     }
 
-    jmethodID getNet = lc->GetMethodID(mcCls, "getNetHandler", "()Lnet/minecraft/client/network/NetHandlerPlayClient;", "func_147114_u", "ay", "()Lbcy;");
+    jmethodID getNet = lc->GetMethodID(mcCls, "getNetHandler", "()Lnet/minecraft/client/network/NetHandlerPlayClient;", "func_147114_u", "u", "()Lbcy;");
     if (!getNet) {
         env->DeleteLocalRef(mcObj);
         finalizeNativeState();

@@ -66,6 +66,8 @@ Values load() {
     v.autoCheckUpdates = regGetDword(key, L"AutoCheckUpdates", 1) != 0;
     v.dllSlot          = (int)regGetDword(key, L"DllSlot", 0);
     if (v.dllSlot < 0 || v.dllSlot > 2) v.dllSlot = 0;
+    v.theme            = (int)regGetDword(key, L"Theme", 0);
+    if (v.theme < 0 || v.theme > 2) v.theme = 0;
     v.customDllPath    = regGetString(key, L"CustomDllPath");
     v.lunarLogPath     = regGetString(key, L"LunarLogPath");
     v.badlionLogPath   = regGetString(key, L"BadlionLogPath");
@@ -86,6 +88,7 @@ void save(const Values &v) {
     regSetDword(key, L"MinimizeToTray",   v.minimizeToTray   ? 1 : 0);
     regSetDword(key, L"AutoCheckUpdates", v.autoCheckUpdates ? 1 : 0);
     regSetDword(key, L"DllSlot",          (DWORD)v.dllSlot);
+    regSetDword(key, L"Theme",            (DWORD)v.theme);
     regSetString(key, L"CustomDllPath",   v.customDllPath);
     regSetString(key, L"LunarLogPath",     v.lunarLogPath);
     regSetString(key, L"BadlionLogPath",   v.badlionLogPath);
@@ -93,6 +96,18 @@ void save(const Values &v) {
     RegCloseKey(key);
 
     applyStartWithWindows(v.startWithWindows);
+}
+
+bool systemUsesDarkTheme() {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER,
+                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                      0, KEY_READ, &key) != ERROR_SUCCESS) {
+        return false;
+    }
+    DWORD light = regGetDword(key, L"AppsUseLightTheme", 1);
+    RegCloseKey(key);
+    return light == 0;
 }
 
 void applyStartWithWindows(bool enable) {

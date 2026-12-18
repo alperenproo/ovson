@@ -56,6 +56,109 @@ static bool ovsonModuleLoaded(DWORD /*pid*/) {
   return false;
 }
 
+static std::wstring commandLineForPid(DWORD pid) {
+  using NtQIP = LONG(NTAPI *)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+  static NtQIP query = (NtQIP)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
+                                             "NtQueryInformationProcess");
+  if (!query) return L"";
+  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!h) return L"";
+  std::wstring out;
+  ULONG len = 0;
+  query(h, 60 /*ProcessCommandLineInformation*/, nullptr, 0, &len);
+  if (len > 0 && len < 1024 * 1024) {
+    std::vector<BYTE> buf(len);
+    if (query(h, 60, buf.data(), len, &len) >= 0) {
+      struct UStr { USHORT Length, MaximumLength; PWSTR Buffer; };
+      const UStr *us = reinterpret_cast<const UStr *>(buf.data());
+      if (us->Buffer && us->Length) out.assign(us->Buffer, us->Length / sizeof(wchar_t));
+    }
+  }
+  CloseHandle(h);
+  return out;
+}
+
+static std::wstring lowerW(const std::wstring &s) {
+  std::wstring o;
+  o.reserve(s.size());
+  for (wchar_t c : s) o.push_back((wchar_t)towlower(c));
+  return o;
+}
+
+static std::wstring argValue(const std::wstring &cmd, const wchar_t *flag) {
+  size_t p = cmd.find(flag);
+  if (p == std::wstring::npos) return L"";
+  p += wcslen(flag);
+  while (p < cmd.size() && cmd[p] == L' ') ++p;
+  if (p >= cmd.size()) return L"";
+  if (cmd[p] == L'"') {
+    size_t e = cmd.find(L'"', p + 1);
+    return e == std::wstring::npos ? L"" : cmd.substr(p + 1, e - p - 1);
+  }
+  size_t e = cmd.find(L' ', p);
+  return cmd.substr(p, e == std::wstring::npos ? std::wstring::npos : e - p);
+}
+
+static std::wstring instanceValue(const std::string &json, const char *key) {
+  std::string k = std::string("\"") + key + "\"";
+  size_t p = json.find(k);
+  if (p == std::string::npos) return L"";
+  p = json.find(':', p + k.size());
+  if (p == std::string::npos) return L"";
+  p = json.find('"', p);
+  if (p == std::string::npos) return L"";
+  size_t e = json.find('"', p + 1);
+  if (e == std::string::npos) return L"";
+  std::string v = json.substr(p + 1, e - p - 1);
+  return std::wstring(v.begin(), v.end());  // versions and loader names are ASCII
+}
+
+static std::wstring oneClientClusterDir(const std::wstring &cmd) {
+  const std::wstring lower = lowerW(cmd);
+  size_t p = lower.find(L"-xx:errorfile=");
+  if (p != std::wstring::npos) {
+    std::wstring v = cmd.substr(p + 14);
+    if (!v.empty() && v[0] == L'"') v = v.substr(1);
+    size_t cr = lowerW(v).find(L"\\crash-reports\\");
+    if (cr != std::wstring::npos) return v.substr(0, cr);
+  }
+  return argValue(cmd, L"--gameDir");
+}
+
+static void fillOneClient(MinecraftProcess &mp, const std::wstring &cmd) {
+  mp.launcher = McLauncher::OneClient;
+  const std::wstring lower = lowerW(cmd);
+  std::wstring gv = argValue(cmd, L"-Dfabric.gameVersion=");
+  gv.erase(std::remove(gv.begin(), gv.end(), L'"'), gv.end());  // a quoted whole argument
+  if (!gv.empty()) mp.mcVersion = gv;
+  if (lower.find(L"net\\ornithemc") != std::wstring::npos) mp.modLoader = L"Ornithe";
+  const std::wstring gameDir = oneClientClusterDir(cmd);
+  if (!gameDir.empty()) {
+    HANDLE f = CreateFileW((gameDir + L"\\.instance.json").c_str(), GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f != INVALID_HANDLE_VALUE) {
+      char buf[8192];
+      DWORD rd = 0;
+      if (ReadFile(f, buf, sizeof(buf) - 1, &rd, nullptr)) {
+        std::string json(buf, rd);
+        std::wstring v = instanceValue(json, "mc_version");
+        if (!v.empty()) mp.mcVersion = v;
+        std::wstring l = instanceValue(json, "mc_loader");
+        if (!l.empty()) mp.modLoader = l;
+      }
+      CloseHandle(f);
+    }
+  }
+  if (mp.mcVersion != L"1.8.9") {
+    mp.supported = false;
+    mp.unsupportedReason = L"OVson needs 1.8.9" +
+                           (mp.mcVersion.empty() ? std::wstring() : L" (this is " + mp.mcVersion + L")");
+  } else if (!mp.modLoader.empty() && _wcsicmp(mp.modLoader.c_str(), L"Ornithe") != 0) {
+    mp.supported = false;
+    mp.unsupportedReason = L"OVson needs 1.8.9 Ornithe (this is " + mp.modLoader + L")";
+  }
+}
+
 static std::wstring exePathForPid(DWORD pid) {
   HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
   if (!h) return L"";
@@ -195,7 +298,13 @@ static void safeScanCore(std::vector<MinecraftProcess> &out) {
       if (_wcsicmp(pe.szExeFile, L"javaw.exe") == 0 ||
           _wcsicmp(pe.szExeFile, L"java.exe") == 0) {
         std::wstring t = titleForPid(pe.th32ProcessID);
-        if (looksLikeMinecraft(t)) {
+        std::wstring cmd;
+        bool oneClient = false;
+        if (!t.empty()) {
+          cmd = commandLineForPid(pe.th32ProcessID);
+          oneClient = lowerW(cmd).find(L"polyfrost\\oneclient") != std::wstring::npos;
+        }
+        if (looksLikeMinecraft(t) || oneClient) {
           MinecraftProcess mp;
           mp.pid = pe.th32ProcessID;
           mp.windowTitle = t;
@@ -206,6 +315,7 @@ static void safeScanCore(std::vector<MinecraftProcess> &out) {
           mp.uptimeSeconds  = uptimeForPid(pe.th32ProcessID);
           mp.mcVersion      = versionFromTitle(t);
           mp.launcher       = detectLauncher(mp.exePath, t);
+          if (oneClient) fillOneClient(mp, cmd);
           out.push_back(std::move(mp));
         }
       }
@@ -235,6 +345,7 @@ const char *launcherLabel(McLauncher l) {
   case McLauncher::Forge:    return "Forge";
   case McLauncher::Optifine: return "Optifine";
   case McLauncher::PolyMC:   return "PolyMC";
+  case McLauncher::OneClient: return "OneClient";
   default:                   return "Unknown";
   }
 }
@@ -247,6 +358,7 @@ uint32_t launcherColor(McLauncher l) {
   case McLauncher::Forge:    return 0xFFA67353;  // brown
   case McLauncher::Optifine: return 0xFFD08AC4;  // pink
   case McLauncher::PolyMC:   return 0xFF1ABC9C;  // teal
+  case McLauncher::OneClient: return 0xFF2F6FE4; // Polyfrost blue
   default:                   return 0xFF888B92;  // grey
   }
 }

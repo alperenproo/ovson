@@ -10,6 +10,7 @@ enum class McLauncher {
   Forge,
   Optifine,
   PolyMC,
+  OneClient,
 };
 
 struct MinecraftProcess {
@@ -19,8 +20,11 @@ struct MinecraftProcess {
   bool injected = false;
 
   McLauncher  launcher = McLauncher::Unknown;
-  std::wstring exePath;          // full path of the running .exe / javaw
-  std::wstring mcVersion;        // "1.8.9", "1.20.4", "" if unknown
+  std::wstring exePath;
+  std::wstring mcVersion;
+  std::wstring modLoader;
+  bool         supported = true;
+  std::wstring unsupportedReason;
   uint64_t     privateMemBytes = 0;   // GetProcessMemoryInfo.PrivateUsage
   uint32_t     uptimeSeconds  = 0;    // since process creation
 };

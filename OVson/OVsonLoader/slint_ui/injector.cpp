@@ -82,7 +82,10 @@ std::vector<uint8_t> activeDllBytes() {
     }
     auto bytes = readFileBytes(path);
     if (!bytes.empty()) return bytes;
-    return {};
+    char narrowPath[MAX_PATH * 2] = "";
+    WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, narrowPath, sizeof(narrowPath), nullptr, nullptr);
+    loaderLog("custom DLL '%s' cannot be read, using the bundled OVson.dll", narrowPath);
+    return embeddedDllBytes();
   }
   return embeddedDllBytes();
 }
@@ -110,7 +113,6 @@ static void sweepStaleTempDlls() {
   const wchar_t *patterns[] = {
       L"OVson_*.dll",
       L"MinHook_*.dll",
-      L"ovson_slint_cpp.dll"
   };
   for (const wchar_t *pat : patterns) {
     std::wstring full_pat = base + pat;
@@ -148,6 +150,139 @@ static std::wstring writeTempDll(DWORD pid) {
   return path;
 }
 
+
+static std::mutex g_errMtx;
+static std::map<DWORD, std::wstring> g_injectErrors;
+
+static void setInjectError(DWORD pid, const std::wstring &why) {
+  {
+    std::lock_guard<std::mutex> lk(g_errMtx);
+    g_injectErrors[pid] = why;
+  }
+  char buf[1024];
+  WideCharToMultiByte(CP_UTF8, 0, why.c_str(), -1, buf, sizeof(buf), nullptr, nullptr);
+  loaderLog("injectPid PID=%lu failed: %s", pid, buf);
+}
+
+std::wstring lastInjectError(DWORD pid) {
+  std::lock_guard<std::mutex> lk(g_errMtx);
+  auto it = g_injectErrors.find(pid);
+  return it == g_injectErrors.end() ? std::wstring() : it->second;
+}
+
+static std::wstring winError(DWORD code) {
+  wchar_t *msg = nullptr;
+  FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
+                     FORMAT_MESSAGE_IGNORE_INSERTS,
+                 nullptr, code, MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US),
+                 (LPWSTR)&msg, 0, nullptr);
+  std::wstring s = L"error " + std::to_wstring(code);
+  if (msg) {
+    std::wstring m = msg;
+    LocalFree(msg);
+    while (!m.empty() && (m.back() == L'\n' || m.back() == L'\r' || m.back() == L' ' || m.back() == L'.'))
+      m.pop_back();
+    s += L": " + m;
+  }
+  return s;
+}
+
+static std::vector<std::string> importedDlls(const std::vector<uint8_t> &img) {
+  std::vector<std::string> out;
+  auto at = [&](size_t off, size_t len) { return off + len <= img.size(); };
+  if (!at(0, sizeof(IMAGE_DOS_HEADER))) return out;
+  auto dos = (const IMAGE_DOS_HEADER *)img.data();
+  if (dos->e_magic != IMAGE_DOS_SIGNATURE || !at(dos->e_lfanew, sizeof(IMAGE_NT_HEADERS64))) return out;
+  auto nt = (const IMAGE_NT_HEADERS64 *)(img.data() + dos->e_lfanew);
+  if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+    return out;
+  auto sec = IMAGE_FIRST_SECTION(nt);
+  const size_t nsec = nt->FileHeader.NumberOfSections;
+  if (!at((const uint8_t *)sec - img.data(), nsec * sizeof(IMAGE_SECTION_HEADER))) return out;
+  auto rvaToOff = [&](DWORD rva) -> size_t {
+    for (size_t i = 0; i < nsec; ++i) {
+      const DWORD size = sec[i].Misc.VirtualSize > sec[i].SizeOfRawData ? sec[i].Misc.VirtualSize
+                                                                       : sec[i].SizeOfRawData;
+      if (rva >= sec[i].VirtualAddress && rva < sec[i].VirtualAddress + size)
+        return rva - sec[i].VirtualAddress + sec[i].PointerToRawData;
+    }
+    return (size_t)-1;
+  };
+  const auto &dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+  size_t off = dir.VirtualAddress ? rvaToOff(dir.VirtualAddress) : (size_t)-1;
+  for (int guard = 0; off != (size_t)-1 && at(off, sizeof(IMAGE_IMPORT_DESCRIPTOR)) && guard < 256;
+       ++guard, off += sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
+    auto d = (const IMAGE_IMPORT_DESCRIPTOR *)(img.data() + off);
+    if (!d->Name) break;
+    size_t n = rvaToOff(d->Name);
+    if (n == (size_t)-1 || n >= img.size()) continue;
+    std::string name;
+    for (size_t i = n; i < img.size() && img[i] && name.size() < 260; ++i) name += (char)img[i];
+    out.push_back(name);
+  }
+  return out;
+}
+
+static std::wstring targetExeDir(HANDLE proc) {
+  wchar_t path[MAX_PATH * 2];
+  DWORD len = MAX_PATH * 2;
+  if (!QueryFullProcessImageNameW(proc, 0, path, &len)) return L"";
+  std::wstring p(path, len);
+  size_t slash = p.find_last_of(L"\\/");
+  return slash == std::wstring::npos ? L"" : p.substr(0, slash);
+}
+
+static std::vector<std::string> missingDependencies(const std::vector<uint8_t> &img,
+                                                    const std::wstring &exeDir) {
+  std::vector<std::string> missing;
+  wchar_t sys[MAX_PATH];
+  if (!GetSystemDirectoryW(sys, MAX_PATH)) sys[0] = 0;
+  for (const std::string &dll : importedDlls(img)) {
+    std::string lower = dll;
+    for (char &c : lower) c = (char)tolower((unsigned char)c);
+    if (lower.rfind("api-ms-", 0) == 0 || lower.rfind("ext-ms-", 0) == 0) continue;  // API sets
+    if (lower == "jvm.dll") continue;  // already inside the game
+    std::wstring w(dll.begin(), dll.end());
+    bool found = false;
+    for (const std::wstring &dir : {std::wstring(sys), exeDir})
+      if (!dir.empty() && GetFileAttributesW((dir + L"\\" + w).c_str()) != INVALID_FILE_ATTRIBUTES)
+        found = true;
+    if (!found) missing.push_back(dll);
+  }
+  return missing;
+}
+
+static std::wstring explainLoadFailure(HANDLE proc, const std::wstring &dllPath) {
+  if (GetFileAttributesW(dllPath.c_str()) == INVALID_FILE_ATTRIBUTES)
+    return L"the DLL was deleted from %TEMP% right after it was written. An antivirus "
+           L"(Windows Defender etc.) removed it: check its protection history and add an exception.";
+  std::vector<uint8_t> img = readFileBytes(dllPath);
+  if (img.empty()) {
+    const DWORD e = GetLastError();
+    return L"the DLL in %TEMP% cannot be read (" + winError(e) +
+           L"). An antivirus is most likely blocking it.";
+  }
+  const std::wstring exeDir = targetExeDir(proc);
+  std::vector<std::string> missing = missingDependencies(img, exeDir);
+  if (!missing.empty()) {
+    std::wstring list;
+    for (const auto &m : missing) list += (list.empty() ? L"" : L", ") + std::wstring(m.begin(), m.end());
+    bool vc = false;
+    for (const auto &m : missing) {
+      std::string l = m;
+      for (char &c : l) c = (char)tolower((unsigned char)c);
+      if (l.find("msvcp140") == 0 || l.find("vcruntime140") == 0) vc = true;
+    }
+    return L"missing DLL(s): " + list +
+           (vc ? L". Install the latest Microsoft Visual C++ 2015-2022 Redistributable (x64), "
+                 L"then restart the game."
+               : L".");
+  }
+  return L"Windows refused to load the DLL inside the game, and no missing dependency was "
+         L"found. Usually an antivirus or the client's own protection blocks it; "
+         L"try adding an antivirus exception for the loader and %TEMP%\\OVson_*.dll.";
+}
+
 static HANDLE dynamicOpenProcess(DWORD access, BOOL inherit, DWORD pid) {
   typedef HANDLE(WINAPI* fnOpenProcess)(DWORD, BOOL, DWORD);
   char sOpenProcess[] = { 'O','p','e','n','P','r','o','c','e','s','s',0 };
@@ -159,6 +294,10 @@ static HANDLE dynamicOpenProcess(DWORD access, BOOL inherit, DWORD pid) {
 }
 
 static bool loadLibraryInject(DWORD pid, const wchar_t *dllPath) {
+  auto fail = [pid](const std::wstring &why) {
+    setInjectError(pid, why);
+    return false;
+  };
   if (g_stopping.load(std::memory_order_acquire))
     return false;
   typedef LPVOID(WINAPI* fnVirtualAllocEx)(HANDLE, LPVOID, SIZE_T, DWORD, DWORD);
@@ -186,29 +325,36 @@ static bool loadLibraryInject(DWORD pid, const wchar_t *dllPath) {
 
   if (!pVirtualAllocEx || !pWriteProcessMemory || !pCreateRemoteThread ||
       !pVirtualFreeEx || !pGetExitCodeThread || !pLoadLibraryW) {
-    return false;
+    return fail(L"kernel32 functions not found in the loader (" + winError(GetLastError()) + L")");
   }
 
   DWORD access = PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION |
                  PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ;
   HANDLE proc = dynamicOpenProcess(access, FALSE, pid);
-  if (!proc)
-    return false;
+  if (!proc) {
+    const DWORD e = GetLastError();
+    return fail(L"cannot open the game process (" + winError(e) + L")" +
+                (e == ERROR_ACCESS_DENIED
+                     ? L". The game probably runs as administrator: run the loader as administrator too."
+                     : L""));
+  }
 
   SIZE_T bytes = (wcslen(dllPath) + 1) * sizeof(wchar_t);
   LPVOID remotePath =
       pVirtualAllocEx(proc, nullptr, bytes, MEM_COMMIT, PAGE_READWRITE);
   if (!remotePath) {
+    const DWORD e = GetLastError();
     CloseHandle(proc);
-    return false;
+    return fail(L"cannot allocate memory in the game (" + winError(e) + L")");
   }
 
   SIZE_T written = 0;
   if (!pWriteProcessMemory(proc, remotePath, dllPath, bytes, &written) ||
       written != bytes) {
+    const DWORD e = GetLastError();
     pVirtualFreeEx(proc, remotePath, 0, MEM_RELEASE);
     CloseHandle(proc);
-    return false;
+    return fail(L"cannot write into the game's memory (" + winError(e) + L")");
   }
 
   if (g_stopping.load(std::memory_order_acquire)) {
@@ -221,9 +367,11 @@ static bool loadLibraryInject(DWORD pid, const wchar_t *dllPath) {
                                  pLoadLibraryW,
                                  remotePath, 0, nullptr);
   if (!th) {
+    const DWORD e = GetLastError();
     pVirtualFreeEx(proc, remotePath, 0, MEM_RELEASE);
     CloseHandle(proc);
-    return false;
+    return fail(L"cannot start a thread in the game (" + winError(e) +
+                L"). An antivirus or anti-cheat is likely blocking it.");
   }
 
   const DWORD waitResult = WaitForSingleObject(th, 10000);
@@ -231,13 +379,20 @@ static bool loadLibraryInject(DWORD pid, const wchar_t *dllPath) {
   if (waitResult == WAIT_OBJECT_0)
     pGetExitCodeThread(th, &exitCode);
   CloseHandle(th);
-  // If the remote thread timed out, its LoadLibrary call may still be reading
-  // the path.  Leak that small target allocation rather than creating a
-  // use-after-free in Minecraft.
   if (waitResult == WAIT_OBJECT_0)
     pVirtualFreeEx(proc, remotePath, 0, MEM_RELEASE);
+  if (waitResult != WAIT_OBJECT_0) {
+    CloseHandle(proc);
+    return fail(L"loading the DLL in the game took over 10 seconds. An antivirus is "
+                L"probably scanning it; try again or add an exception.");
+  }
+  if (exitCode == 0) {
+    const std::wstring why = explainLoadFailure(proc, dllPath);
+    CloseHandle(proc);
+    return fail(L"LoadLibrary failed inside the game: " + why);
+  }
   CloseHandle(proc);
-  return waitResult == WAIT_OBJECT_0 && exitCode != 0;
+  return true;
 }
 
 bool injectPid(DWORD pid, const ProgressFn &cb) {
@@ -255,9 +410,14 @@ bool injectPid(DWORD pid, const ProgressFn &cb) {
   if (g_stopping.load(std::memory_order_acquire))
     return false;
 
+  {
+    std::lock_guard<std::mutex> lk(g_errMtx);
+    g_injectErrors.erase(pid);
+  }
   HANDLE h = dynamicOpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
   if (!h) {
-    loaderLog("injectPid failed: cannot open process PID=%lu (err=%lu)", pid, GetLastError());
+    setInjectError(pid, L"cannot open the game process (" + winError(GetLastError()) + L")");
+    step(100, L"Failed");
     return false;
   }
   CloseHandle(h);
@@ -269,9 +429,15 @@ bool injectPid(DWORD pid, const ProgressFn &cb) {
   }
 
   step(15, L"Writing payload");
+  if (activeDllBytes().empty()) {
+    setInjectError(pid, L"no OVson.dll to inject: the loader has no bundled DLL. Download the loader again.");
+    step(100, L"Failed");
+    return false;
+  }
   std::wstring dllPath = writeTempDll(pid);
   if (dllPath.empty()) {
-    loaderLog("injectPid failed: writeTempDll returned empty path");
+    setInjectError(pid, L"cannot write the DLL to %TEMP% (" + winError(GetLastError()) +
+                            L"). An antivirus may be blocking it, or the disk is full.");
     step(100, L"Failed");
     return false;
   }

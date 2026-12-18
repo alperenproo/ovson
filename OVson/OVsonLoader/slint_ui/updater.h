@@ -21,17 +21,25 @@ enum class State {
 struct Info {
   std::string remoteVersion;
   std::string downloadUrl;
+  std::string sha256Url;
   std::string releaseNotes;
-  int sizeBytes = 0;
+  long long sizeBytes = 0;
 };
 
 void startCheck();
 State currentState();
-const Info &info();
+Info info();
 int downloadPct();
-const std::string &lastError();
+std::string lastError();
 void startDownload();
-bool installAndRelaunch();
+
+bool installAndRelaunch(bool relaunch = true);
+
+void onStartup(bool postUpdate);
+void markStartedOk();
+bool lastUpdateRolledBack();
+std::string rolledBackVersion();
+
 void shutdown();
 
 } // namespace Updater

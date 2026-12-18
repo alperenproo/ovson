@@ -22,6 +22,7 @@ bool                    g_installed = false;
 bool                    g_iconVisible = false;
 std::function<void()>   g_onShow;
 std::function<void()>   g_onQuit;
+std::function<void()>   g_onMenu;
 NOTIFYICONDATAW         g_nid{};
 
 LRESULT CALLBACK trayProc(HWND hWnd, UINT uMsg, WPARAM wParam,
@@ -55,9 +56,9 @@ void showContextMenu() {
   GetCursorPos(&pt);
   HMENU menu = CreatePopupMenu();
   if (!menu) return;
-  AppendMenuW(menu, MF_STRING, ID_SHOW, L"Show OVson");
-  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, ID_SHOW, L"Open OVson");
   AppendMenuW(menu, MF_STRING, ID_QUIT, L"Quit");
+  SetMenuDefaultItem(menu, ID_SHOW, FALSE);
   SetForegroundWindow(g_owner);
   UINT cmd = TrackPopupMenu(menu,
                             TPM_RETURNCMD | TPM_RIGHTBUTTON
@@ -68,8 +69,6 @@ void showContextMenu() {
     auto callback = g_onShow;
     callback();
   } else if (cmd == ID_QUIT && g_onQuit) {
-    // The callback may begin tray teardown, so retain a local owner while it
-    // executes instead of destroying the active std::function in place.
     auto callback = g_onQuit;
     callback();
   }
@@ -82,7 +81,12 @@ LRESULT CALLBACK trayProc(HWND hWnd, UINT uMsg, WPARAM wParam,
     if (ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK) {
       if (g_onShow) g_onShow();
     } else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) {
-      showContextMenu();
+      if (g_onMenu) {
+        auto callback = g_onMenu;
+        callback();
+      } else {
+        showContextMenu();
+      }
     }
     return 0;
   }
@@ -99,11 +103,13 @@ LRESULT CALLBACK trayProc(HWND hWnd, UINT uMsg, WPARAM wParam,
 
 void install(HWND owner,
              std::function<void()> onShow,
-             std::function<void()> onQuit) {
+             std::function<void()> onQuit,
+             std::function<void()> onMenu) {
   if (g_installed || !owner) return;
   g_owner   = owner;
   g_onShow  = std::move(onShow);
   g_onQuit  = std::move(onQuit);
+  g_onMenu  = std::move(onMenu);
 
   UINT trayMsg = getTrayMsg();
   ChangeWindowMessageFilterEx(g_owner, trayMsg, MSGFLT_ALLOW, nullptr);
@@ -137,6 +143,7 @@ void beginShutdown() {
   }
   g_onShow = {};
   g_onQuit = {};
+  g_onMenu = {};
 }
 
 void uninstall() {
@@ -155,6 +162,7 @@ void uninstall() {
   g_owner = nullptr;
   g_onShow = {};
   g_onQuit = {};
+  g_onMenu = {};
 }
 
 } // namespace Tray

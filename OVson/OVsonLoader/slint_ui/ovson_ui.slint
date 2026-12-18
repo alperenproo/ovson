@@ -1,14 +1,36 @@
 import { ScrollView } from "std-widgets.slint";
+import "fonts/Monocraft.ttf";
+
 export struct LogLine {
     text: string,
-    color: color,
+    color: color,   // unused: the page colours lines by level
+    level: int,     // 0 info, 1 warning, 2 error
 }
 
 export struct MarkdownBlock {
-    block-type: string, // "text", "link", "image", "h1"
+    block-type: string, // "text", "link", "image", "h1", "h2"
     content: string,    // the text or alt text
     url: string,        // url for link/image
     img: image,         // dynamic image data
+}
+
+export struct StatTile {
+    label: string,
+    value: string,
+    sub: string,
+}
+
+export struct NamePart {
+    text: string,
+    code: string,
+}
+
+export struct SessionInfo {
+    valid: bool,
+    player: string,
+    name-parts: [NamePart],
+    status: string,
+    tiles: [StatTile],
 }
 
 export struct PRow {
@@ -22,466 +44,204 @@ export struct PRow {
     finished-ok: bool,
     finished-fail: bool,
     launcher-label: string,    // "Vanilla" | "Lunar" | "Badlion" | …
-    launcher-color: color,     // chip background colour
+    launcher-color: color,     // the client's colour
+    launcher-initial: string,  // "L", "B", … for the client mark
     mc-version: string,        // "1.8.9", "" if unknown
     memory-text: string,       // "2.1 GB", "" if unknown
     uptime-text: string,       // "12m", "1h 4m"
+    note: string,              // why OVson cannot run in this game ("" = it can)
 }
 
-global Palette {
-    out property <color> bg:           #0a0a0d;
-    out property <color> panel:        #131319;
-    out property <color> card:         #17181e;
-    out property <color> card-hover:   #1e1f26;
-    out property <color> card-select:  #21232c;
-    out property <color> card-inj:     #122520;
-    out property <color> border:       #20212a;
-    out property <color> border-hover: #38394044;
-    out property <color> accent:       #5eead4;
-    out property <color> accent-dim:   #2d6e62;
-    out property <color> text:         #f6f7fa;
-    out property <color> text-dim:     #a1a1aa;
-    out property <color> text-muted:   #71717a;
-    out property <color> success:      #10b981;
-    out property <color> error-c:      #ef4444;
-    out property <color> disabled:     #3b3d44;
+export struct PluginRow {
+    file: string,
+    name: string,      // "" until the plugin was loaded once
+    version: string,
+    author: string,
+    enabled: bool,
+    loaded: bool,
+    problem: string,   // why the last load failed, "" if it did not
 }
 
-component InfoChip inherits Rectangle {
-    in property <string> label;
-    in property <color>  accent: Palette.text-muted;
-    in property <bool>   filled: false;
-
-    height: 18px;
-    border-radius: 9px;
-    background: filled ? accent : transparent;
-    border-width: filled ? 0px : 1px;
-    border-color: Palette.border-hover;
-
-    HorizontalLayout {
-        padding-left: 7px;
-        padding-right: 7px;
-        alignment: center;
-        Text {
-            text: root.label;
-            color: filled ? Palette.bg : accent;
-            font-size: 10px;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-    }
+export struct DiagItem {
+    level: int,
+    title: string,
+    detail: string,
 }
 
-component ProcessCard inherits Rectangle {
-    in property <PRow> data;
-    callback clicked();
-    callback uninject-clicked();
-    callback right-clicked();
+export global Palette {
+    in-out property <bool> dark: false;
 
-    height: 92px;
-    border-radius: 10px;
-    border-width: 1px;
-
-    background: data.injected      ? Palette.card-inj
-              : data.selected      ? Palette.card-select
-              : touch.has-hover    ? Palette.card-hover
-                                   : Palette.card;
-    animate background { duration: 160ms; easing: ease-out; }
-
-    border-color: data.injected ? Palette.accent-dim
-                : data.selected ? Palette.accent
-                                : Palette.border;
-    animate border-color { duration: 160ms; easing: ease-out; }
-
-    touch := TouchArea {
-        mouse-cursor: data.injected ? MouseCursor.default : MouseCursor.pointer;
-        pointer-event(ev) => {
-            if (ev.kind == PointerEventKind.up
-                && ev.button == PointerEventButton.left
-                && !data.injected) {
-                root.clicked();
-            }
-            if (ev.kind == PointerEventKind.up
-                && ev.button == PointerEventButton.right) {
-                root.right-clicked();
-            }
-        }
-    }
-
-    HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        spacing: 14px;
-        alignment: stretch;
-
-        VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 16px;
-                height: 16px;
-                border-radius: 4px;
-                border-width: 1px;
-                background: data.selected || data.injected
-                            ? Palette.accent : transparent;
-                border-color: data.selected || data.injected
-                              ? Palette.accent : Palette.border-hover;
-                animate background, border-color {
-                    duration: 140ms; easing: ease-out;
-                }
-                if data.selected || data.injected: Image {
-                    width: 12px;
-                    height: 12px;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    colorize: Palette.bg;
-                    source: @image-url("check.svg");
-                }
-            }
-        }
-
-        VerticalLayout {
-            alignment: center;
-            spacing: 4px;
-            horizontal-stretch: 1;
-
-            Text {
-                text: data.title;
-                color: Palette.text;
-                font-size: 15px;
-                font-weight: 600;
-                overflow: elide;
-            }
-            Text {
-                text: data.working       ? "PID \{data.pid}  •  \{data.stage} (\{data.progress}%)"
-                    : data.finished-fail ? "PID \{data.pid}  •  \{data.stage}"
-                    : data.injected      ? "PID \{data.pid}  •  Already injected"
-                    : data.finished-ok   ? "PID \{data.pid}  •  Injected"
-                                         : "PID \{data.pid}";
-                color: data.finished-fail ? Palette.error-c
-                     : data.working       ? Palette.accent
-                     : data.injected      ? Palette.accent
-                     : data.finished-ok   ? Palette.success
-                                          : Palette.text-muted;
-                font-size: 11px;
-                animate color { duration: 200ms; }
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                alignment: start;
-                if data.launcher-label != "" && data.launcher-label != "Unknown":
-                  InfoChip {
-                    label: data.launcher-label;
-                    accent: data.launcher-color;
-                    filled: true;
-                  }
-                if data.mc-version != "": InfoChip {
-                    label: data.mc-version;
-                    accent: Palette.text-dim;
-                }
-                if data.memory-text != "": InfoChip {
-                    label: data.memory-text;
-                    accent: Palette.text-muted;
-                }
-                if data.uptime-text != "": InfoChip {
-                    label: data.uptime-text;
-                    accent: Palette.text-muted;
-                }
-            }
-        }
-
-        VerticalLayout {
-            alignment: center;
-            width: 100px;
-
-            if data.injected: Rectangle {
-                height: 30px;
-                border-radius: 6px;
-                border-width: 1px;
-                background: uninject-touch.has-hover ? #2a1a1a : #1e1418;
-                border-color: uninject-touch.has-hover ? Palette.error-c : #3a2020;
-                animate background, border-color { duration: 140ms; easing: ease-out; }
-
-                uninject-touch := TouchArea {
-                    clicked => { root.uninject-clicked(); }
-                    mouse-cursor: MouseCursor.pointer;
-                }
-
-                Text {
-                    text: "UNINJECT";
-                    font-size: 10px;
-                    font-weight: 700;
-                    color: uninject-touch.has-hover ? Palette.error-c : #cc6666;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    animate color { duration: 140ms; }
-                }
-            }
-
-            if !data.injected && (data.working || data.finished-ok || data.finished-fail): Rectangle {
-                height: 6px;
-                background: #28282f;
-                border-radius: 3px;
-
-                Rectangle {
-                    x: 0;
-                    y: 0;
-                    height: parent.height;
-                    width: parent.width * data.progress / 100;
-                    border-radius: 3px;
-                    background: data.finished-fail ? Palette.error-c
-                              : data.finished-ok   ? Palette.success
-                                                   : Palette.accent;
-                    animate width, background { duration: 220ms; easing: ease-out; }
-                }
-            }
-        }
-    }
+    out property <color> bg:          dark ? #111214 : #f4f5f2;
+    out property <color> surface:     dark ? #1a1b1e : #ffffff;
+    out property <color> surface-2:   dark ? #232529 : #f1f2ef;
+    out property <color> surface-3:   dark ? #2c2e33 : #e8e9e5;
+    out property <color> border:      dark ? #2a2c31 : #e3e4df;
+    out property <color> text:        dark ? #f2f3f0 : #16181b;
+    out property <color> text-dim:    dark ? #c5c7c3 : #45494f;
+    out property <color> text-muted:  dark ? #8e9197 : #6b6f76;
+    out property <color> ink:         dark ? #f2f3f0 : #16181b;
+    out property <color> ink-hover:   dark ? #ffffff : #2c2f34;
+    out property <color> ink-text:    dark ? #111214 : #ffffff;
+    out property <color> inverse:     dark ? #26282d : #16181b;
+    out property <color> inverse-text: #f2f3f0;
+    out property <color> inverse-dim: dark ? #a9acb1 : #a7abb2;
+    out property <color> link:        dark ? #7fdccb : #1f6f63;
+    out property <color> inverse-link: #9ee6d6;
+    out property <color> success:     dark ? #5fd4a0 : #1f7a5c;
+    out property <color> success-dot: dark ? #34c38f : #1fa37a;
+    out property <color> success-bg:  dark ? #16271f : #e6f4ec;
+    out property <color> error-c:     dark ? #f87171 : #c2392b;
+    out property <color> error-bg:    dark ? #2a1717 : #fbeceb;
+    out property <color> warn-bg:     dark ? #2a2214 : #fdf3e3;
+    out property <color> warn-border: dark ? #6b5320 : #e7c08a;
+    out property <color> warn-text:   dark ? #f3d8a6 : #7a4b0e;
+    out property <color> info-bg:     dark ? #17202b : #eaf1fb;
+    out property <color> info-border: dark ? #2f4a6b : #b8cdea;
+    out property <color> dot-idle:    dark ? #4a4d53 : #c9cbc5;
+    out property <color> log-bg:      dark ? #141518 : #fafaf8;
+    out property <color> disabled:    dark ? #3a3c41 : #d6d7d2;
+    out property <color> disabled-text: dark ? #7d8086 : #9a9da3;
 }
 
-component PrimaryButton inherits Rectangle {
-    in property <string> label;
-    in property <bool> enabled: true;
-    callback clicked();
 
-    height: 44px;
-    width: 320px;
-    border-radius: 10px;
-
-    background: !enabled            ? Palette.disabled
-              : touch.pressed       ? #cbcdd2
-              : touch.has-hover     ? #ffffff
-                                    : #ebecf0;
-    animate background { duration: 130ms; easing: ease-out; }
-
-    touch := TouchArea {
-        enabled: root.enabled;
-        clicked => { root.clicked(); }
-        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-    }
-
-    Text {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        text: label;
-        font-size: 14px;
-        font-weight: 600;
-        color: enabled ? Palette.bg : Palette.text-muted;
-        animate color { duration: 160ms; }
-    }
-}
-
-component NavButton inherits Rectangle {
+component NavLink inherits Rectangle {
     in property <string> label;
     in property <bool>   active: false;
     callback clicked();
 
-    height: 26px;
-    width: 78px;
-    border-radius: 6px;
-
-    background: active           ? Palette.card-select
-              : touch.has-hover  ? Palette.card-hover
-                                 : transparent;
-    animate background { duration: 140ms; easing: ease-out; }
+    height: 28px;
+    width: label-text.preferred-width + 4px;
+    background: transparent;
 
     touch := TouchArea {
         clicked => { root.clicked(); }
         mouse-cursor: MouseCursor.pointer;
     }
-
-    Text {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        text: label;
-        color: active ? Palette.accent : Palette.text-dim;
-        font-size: 11px;
-        font-weight: active ? 700 : 600;
+    label-text := Text {
+        x: 2px;
+        y: (parent.height - self.height) / 2 - 2px;
+        text: root.label;
+        color: root.active ? Palette.text
+             : touch.has-hover ? Palette.text-dim
+                               : Palette.text-muted;
+        font-size: 13px;
+        font-weight: root.active ? 700 : 500;
         animate color { duration: 140ms; }
     }
 }
 
-component AboutPage inherits Rectangle {
-    in property <string> build-version: "0.0.0";
-    callback open-github();
+component Chip inherits Rectangle {
+    in property <string> label;
+    in property <color>  fg: Palette.text-dim;
+    in property <color>  bg: Palette.surface-2;
 
-    background: transparent;
+    height: 24px;
+    width: chip-text.preferred-width + 24px;
+    border-radius: 12px;
+    background: root.bg;
 
-    VerticalLayout {
-        padding: 36px;
-        spacing: 18px;
-        alignment: center;
-
-        HorizontalLayout {
-            alignment: center;
-            Image {
-                source: @image-url("ovson_logo.png");
-                image-fit: contain;
-                width: 96px;
-                height: 96px;
-            }
-        }
-        Text {
-            text: "OVson";
-            color: Palette.text;
-            font-size: 28px;
-            font-weight: 800;
-            horizontal-alignment: center;
-        }
-        Text {
-            text: "Bedwars overlay · v" + build-version;
-            color: Palette.text-dim;
-            font-size: 12px;
-            horizontal-alignment: center;
-        }
-        Rectangle {
-            height: 1px;
-            background: Palette.border;
-        }
-        Text {
-            text: "Made with ♥ by alperenproo";
-            color: Palette.text-muted;
-            font-size: 11px;
-            horizontal-alignment: center;
-        }
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: center;
-            Rectangle {
-                width: 130px; height: 32px; border-radius: 8px;
-                background: gh-touch.has-hover ? Palette.card-hover : Palette.card;
-                border-width: 1px;
-                border-color: Palette.border-hover;
-                animate background { duration: 140ms; }
-                gh-touch := TouchArea {
-                    clicked => { root.open-github(); }
-                    mouse-cursor: MouseCursor.pointer;
-                }
-                Text {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    text: "GitHub";
-                    color: Palette.text;
-                    font-size: 11px;
-                    font-weight: 600;
-                }
-            }
-        }
+    chip-text := Text {
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        text: root.label;
+        color: root.fg;
+        font-size: 12px;
+        font-weight: 500;
     }
 }
 
-component LogsPage inherits Rectangle {
-    in property <[LogLine]> lines;
-    in property <string>    log-path;
-    callback open-log-folder();
-    callback clear-log();
+component ThemeButton inherits Rectangle {
+    callback clicked();
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: touch.has-hover ? Palette.surface-3 : transparent;
+    animate background { duration: 140ms; }
 
-    background: transparent;
+    property <color> ink: touch.has-hover ? Palette.text : Palette.text-dim;
 
-    VerticalLayout {
-        padding-left: 24px;
-        padding-right: 24px;
-        padding-top: 18px;
-        padding-bottom: 18px;
-        spacing: 10px;
+    if !Palette.dark: Path {
+        x: (parent.width - 16px) / 2;
+        y: (parent.height - 16px) / 2;
+        width: 16px;
+        height: 16px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M 20.5 14.5 A 8.5 8.5 0 1 1 9.5 3.5 A 6.8 6.8 0 0 0 20.5 14.5 Z";
+        fill: root.ink;
+    }
+    if Palette.dark: Path {
+        x: (parent.width - 17px) / 2;
+        y: (parent.height - 17px) / 2;
+        width: 17px;
+        height: 17px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M 12 7.5 A 4.5 4.5 0 1 1 11.99 7.5 Z M 12 1.5 L 12 4 M 12 20 L 12 22.5 M 1.5 12 L 4 12 M 20 12 L 22.5 12 M 4.6 4.6 L 6.3 6.3 M 17.7 17.7 L 19.4 19.4 M 4.6 19.4 L 6.3 17.7 M 17.7 6.3 L 19.4 4.6";
+        stroke: root.ink;
+        stroke-width: 2px;
+        fill: transparent;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: MouseCursor.pointer;
+    }
+}
 
-        HorizontalLayout {
-            spacing: 10px;
-            alignment: stretch;
+component WindowButton inherits Rectangle {
+    in property <bool> is-close: false;
+    callback clicked();
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: touch.has-hover ? (root.is-close ? Palette.error-bg : Palette.surface-3) : transparent;
+    animate background { duration: 140ms; }
 
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 2px;
-                Text {
-                    text: "Live log";
-                    color: Palette.text;
-                    font-size: 20px;
-                    font-weight: 700;
-                }
-                Text {
-                    text: log-path != "" ? log-path : "Waiting for an injected session…";
-                    color: Palette.text-muted;
-                    font-size: 10px;
-                    overflow: elide;
-                }
-            }
-            Rectangle {
-                width: 96px; height: 28px;
-                y: (parent.height - self.height) / 2;
-                border-radius: 6px;
-                background: open-touch.has-hover
-                            ? Palette.card-hover : transparent;
-                border-width: 1px;
-                border-color: Palette.border-hover;
-                open-touch := TouchArea {
-                    clicked => { root.open-log-folder(); }
-                    mouse-cursor: MouseCursor.pointer;
-                }
-                Text {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    text: "Open folder";
-                    color: Palette.text-dim;
-                    font-size: 10px;
-                    font-weight: 600;
-                }
-            }
-            Rectangle {
-                width: 72px; height: 28px;
-                y: (parent.height - self.height) / 2;
-                border-radius: 6px;
-                background: clear-touch.has-hover
-                            ? Palette.card-hover : transparent;
-                border-width: 1px;
-                border-color: Palette.border-hover;
-                clear-touch := TouchArea {
-                    clicked => { root.clear-log(); }
-                    mouse-cursor: MouseCursor.pointer;
-                }
-                Text {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    text: "Clear";
-                    color: Palette.text-dim;
-                    font-size: 10px;
-                    font-weight: 600;
-                }
-            }
-        }
+    if !root.is-close: Rectangle {
+        x: (parent.width - 12px) / 2;
+        y: (parent.height - 2px) / 2;
+        width: 12px;
+        height: 1.5px;
+        background: touch.has-hover ? Palette.text : Palette.text-muted;
+    }
+    if root.is-close: Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 12px;
+        height: 12px;
+        colorize: touch.has-hover ? Palette.error-c : Palette.text-muted;
+        source: @image-url("close.svg");
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: MouseCursor.pointer;
+    }
+}
 
-        Rectangle {
-            background: #0d0d11;
-            border-radius: 8px;
-            border-width: 1px;
-            border-color: Palette.border;
-            vertical-stretch: 1;
-            clip: true;
+component SmallButton inherits Rectangle {
+    in property <string> label;
+    in property <bool>   strong: false;
+    callback clicked();
 
-            ScrollView {
-                x: 0; y: 0;
-                width: parent.width;
-                height: parent.height;
-                viewport-width: self.width;
+    height: 30px;
+    width: btn-text.preferred-width + 28px;
+    border-radius: 9px;
+    background: root.strong
+        ? (touch.has-hover ? Palette.ink-hover : Palette.ink)
+        : (touch.has-hover ? Palette.surface-3 : Palette.surface-2);
+    animate background { duration: 130ms; }
 
-                VerticalLayout {
-                    padding: 10px;
-                    spacing: 1px;
-                    for line in lines: Text {
-                        text: line.text;
-                        color: line.color;
-                        font-family: "Consolas";
-                        font-size: 11px;
-                        wrap: word-wrap;
-                    }
-                    if lines.length == 0: Text {
-                        text: "No log activity yet. Inject into a Minecraft instance to see live output.";
-                        color: Palette.text-muted;
-                        font-size: 11px;
-                        wrap: word-wrap;
-                    }
-                }
-            }
-        }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: MouseCursor.pointer;
+    }
+    btn-text := Text {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        text: root.label;
+        color: root.strong ? Palette.ink-text : Palette.text;
+        font-size: 12px;
+        font-weight: 600;
     }
 }
 
@@ -489,19 +249,19 @@ component Toggle inherits Rectangle {
     in-out property <bool> value: false;
     callback toggled();
 
-    width: 36px;
-    height: 20px;
-    border-radius: 10px;
-    background: value ? Palette.accent : #2a2c34;
+    width: 38px;
+    height: 22px;
+    border-radius: 11px;
+    background: value ? Palette.ink : Palette.surface-3;
     animate background { duration: 160ms; easing: ease-out; }
 
     Rectangle {
-        x: value ? parent.width - self.width - 2px : 2px;
-        y: 2px;
+        x: root.value ? parent.width - self.width - 3px : 3px;
+        y: 3px;
         width: 16px;
         height: 16px;
         border-radius: 8px;
-        background: #ffffff;
+        background: root.value ? Palette.ink-text : Palette.surface;
         animate x { duration: 160ms; easing: ease-out; }
     }
 
@@ -514,70 +274,671 @@ component Toggle inherits Rectangle {
     }
 }
 
-component SettingRow inherits Rectangle {
-    in property <string> title;
-    in property <string> subtitle;
+component ClientMark inherits Rectangle {
+    in property <string> initial;
+    in property <string> label;   // launcher-label: "Vanilla", "Forge", …
+    in property <color>  tint;
+    in property <length> size: 56px;
 
-    height: 64px;
-    background: transparent;
+    property <bool> grass: root.label == "Vanilla" || root.label == "Optifine" || root.label == "PolyMC";
+    property <bool> forge: root.label == "Forge";
+    property <bool> lunar: root.label == "Lunar";
+    property <bool> badlion: root.label == "Badlion";
+    property <bool> oneclient: root.label == "OneClient";
+    property <bool> has-icon: root.grass || root.forge || root.lunar || root.badlion || root.oneclient;
+    property <bool> full-tile: root.forge || root.lunar || root.badlion;
 
-    HorizontalLayout {
-        padding-left: 18px;
-        padding-right: 18px;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size * 0.29;
+    clip: true;
+    background: root.full-tile ? transparent : root.tint.with-alpha(Palette.dark ? 0.22 : 0.16);
+
+    if root.has-icon: Image {
+        x: root.full-tile ? 0 : root.size * 0.12;
+        y: root.full-tile ? 0 : root.size * 0.12;
+        width: root.full-tile ? root.size : root.size * 0.76;
+        height: root.full-tile ? root.size : root.size * 0.76;
+        image-fit: contain;
+        source: root.lunar ? @image-url("clients/client_lunar.png")
+              : root.forge ? @image-url("clients/client_forge.png")
+              : root.badlion ? @image-url("clients/client_badlion.png")
+              : root.oneclient ? @image-url("clients/client_oneclient.png")
+                             : @image-url("clients/client_vanilla.png");
+    }
+
+    if !root.has-icon: Text {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        text: root.initial != "" ? root.initial : "?";
+        color: root.tint;
+        font-size: root.size * 0.4;
+        font-weight: 800;
+    }
+}
+
+component StatTileView inherits Rectangle {
+    in property <StatTile> tile;
+    border-radius: 12px;
+    background: Palette.surface-2;
+    height: 58px;
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        alignment: center;
+        spacing: 1px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: root.tile.value;
+                color: Palette.text;
+                font-size: 20px;
+                font-weight: 700;
+                vertical-alignment: bottom;
+            }
+            Text {
+                text: root.tile.label;
+                color: Palette.text-dim;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: bottom;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+        Text {
+            text: root.tile.sub;
+            color: Palette.text-muted;
+            font-size: 12px;
+            overflow: elide;
+        }
+    }
+}
+
+component HeroCard inherits Rectangle {
+    in property <PRow> data;
+    in property <int>  phase;
+    in property <bool> auto-inject;
+    in property <SessionInfo> session;
+    in property <image> head;
+    in property <bool> has-head;
+    callback inject();
+
+    pure function mc-color(code: string) -> color {
+        if (code == "f") { return Palette.text; }
+        if (Palette.dark) {
+            return code == "0" ? #555555 : code == "1" ? #4a5cff : code == "2" ? #2cb52c
+                 : code == "3" ? #19b3b3 : code == "4" ? #d83c3c : code == "5" ? #b545b5
+                 : code == "6" ? #ffaa00 : code == "7" ? #aaaaaa : code == "8" ? #777777
+                 : code == "9" ? #6a6aff : code == "a" ? #55ff55 : code == "b" ? #55ffff
+                 : code == "c" ? #ff5555 : code == "d" ? #ff55ff : code == "e" ? #ffff55
+                 : Palette.text;
+        }
+        return code == "0" ? #000000 : code == "1" ? #0000aa : code == "2" ? #008a00
+             : code == "3" ? #008a8a : code == "4" ? #aa0000 : code == "5" ? #aa00aa
+             : code == "6" ? #d98a00 : code == "7" ? #6b6b6b : code == "8" ? #555555
+             : code == "9" ? #3c3cd6 : code == "a" ? #1f9f1f : code == "b" ? #0a9bb5
+             : code == "c" ? #d93b3b : code == "d" ? #c03cc0 : code == "e" ? #a39400
+             : Palette.text;
+    }
+    callback uninject();
+    callback context-menu();
+    callback enable-auto-inject();
+
+    property <bool> working: data.working;
+    property <bool> celebrating: false;
+    property <bool> bar-visible: data.working || root.celebrating || (data.finished-fail && !data.injected);
+    property <float> bar-progress: data.working ? max(data.progress, 6) / 100
+        : root.celebrating || data.injected ? 1
+        : data.finished-fail ? max(data.progress, 6) / 100 : 0;
+    changed working => {
+        if (self.working) {
+            root.celebrating = false;
+        } else if (data.injected && !data.finished-fail) {
+            root.celebrating = true;
+            done-timer.running = true;
+        }
+    }
+    done-timer := Timer {
+        interval: 1200ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.celebrating = false;
+        }
+    }
+
+    property <bool> known: data.launcher-label != "" && data.launcher-label != "Unknown";
+    property <string> name: known
+        ? (data.mc-version != "" ? data.launcher-label + " " + data.mc-version : data.launcher-label)
+        : data.title;
+    property <string> details: "PID \{data.pid}"
+        + (data.uptime-text != "" ? "  ·  open " + data.uptime-text : "")
+        + (data.memory-text != "" ? "  ·  " + data.memory-text : "");
+    property <bool> busy: data.working || phase == 3;
+    property <bool> unsupported: !data.injected && data.note != "";
+
+    background: Palette.surface;
+    border-radius: 18px;
+    border-width: Palette.dark ? 1px : 0px;
+    border-color: Palette.border;
+
+    TouchArea {
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) {
+                root.context-menu();
+            }
+        }
+    }
+
+    VerticalLayout {
+        padding: 28px;
         spacing: 14px;
-        alignment: stretch;
+
+        Text {
+            text: data.injected ? "Running with OVson" : "Selected game";
+            color: Palette.text-muted;
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        HorizontalLayout {
+            spacing: 16px;
+            ClientMark {
+                initial: data.launcher-initial;
+                label: data.launcher-label;
+                tint: data.launcher-color;
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: root.name;
+                    color: Palette.text;
+                    font-size: 26px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.details;
+                    color: Palette.text-muted;
+                    font-size: 13px;
+                    overflow: elide;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            if data.injected: Chip { label: "injected"; fg: Palette.success; bg: Palette.success-bg; }
+            if !data.injected && !data.working && !data.finished-fail && !root.unsupported: Chip { label: "not injected"; }
+            if root.unsupported: Chip { label: "not supported"; fg: Palette.error-c; bg: Palette.error-bg; }
+            if data.working: Chip { label: data.stage != "" ? data.stage : "working"; fg: Palette.text; }
+            if data.finished-fail: Chip { label: data.stage != "" ? data.stage : "failed"; fg: Palette.error-c; bg: Palette.error-bg; }
+            if root.known: Chip { label: data.launcher-label; }
+        }
+
+        Rectangle { vertical-stretch: 1; }
 
         VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: center;
-            spacing: 3px;
-            Text {
-                horizontal-stretch: 1;
-                text: root.title;
-                color: Palette.text;
-                font-size: 13px;
-                font-weight: 600;
-                horizontal-alignment: left;
+            spacing: 10px;
+            Rectangle { height: 1px; background: Palette.border; }
+            HorizontalLayout {
+                spacing: 8px;
+                if root.has-head: Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 6px;
+                    clip: true;
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.head;
+                        image-rendering: pixelated;
+                    }
+                }
+                if root.session.name-parts.length > 0: HorizontalLayout {
+                    spacing: 0px;
+                    for part in root.session.name-parts: Rectangle {
+                        width: name-text.preferred-width + 2px;
+                        height: name-text.preferred-height + 2px;
+                        Text {
+                            x: Palette.dark ? 2px : 1px;
+                            y: Palette.dark ? 2px : 1px;
+                            text: part.text;
+                            color: Palette.dark ? root.mc-color(part.code).darker(2.5)
+                                                : root.mc-color(part.code).with-alpha(0.22);
+                            font-family: "Monocraft";
+                            font-size: 16px;
+                        }
+                        name-text := Text {
+                            x: 0; y: 0;
+                            text: part.text;
+                            color: root.mc-color(part.code);
+                            font-family: "Monocraft";
+                            font-size: 16px;
+                        }
+                    }
+                }
+                if root.session.name-parts.length == 0: Text {
+                    text: root.session.valid && root.session.player != "" ? root.session.player : "Session";
+                    color: Palette.text;
+                    font-size: 15px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.session.valid && root.session.player != "" ? "·  this session" : "";
+                    color: Palette.text-muted;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.session.status;
+                    color: root.session.status == "in a game" ? Palette.success : Palette.text-muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
             }
-            if subtitle != "": Text {
-                horizontal-stretch: 1;
-                text: subtitle;
-                color: Palette.text-muted;
-                font-size: 11px;
-                horizontal-alignment: left;
-                overflow: elide;
+            if root.session.valid: GridLayout {
+                spacing: 8px;
+                Row {
+                    StatTileView { tile: root.session.tiles[0]; }
+                    StatTileView { tile: root.session.tiles[1]; }
+                    StatTileView { tile: root.session.tiles[2]; }
+                }
+                Row {
+                    StatTileView { tile: root.session.tiles[3]; }
+                    StatTileView { tile: root.session.tiles[4]; }
+                    StatTileView { tile: root.session.tiles[5]; }
+                }
+            }
+            if !root.session.valid: Rectangle {
+                height: 124px;
+                border-radius: 12px;
+                background: Palette.surface-2;
+                Text {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    text: data.injected
+                        ? "Play a Bed Wars game: kills, final kills, beds and wins show up here."
+                        : "Inject OVson to record this session.";
+                    color: Palette.text-muted;
+                    font-size: 13px;
+                }
             }
         }
 
         Rectangle {
-            width: 56px;
-            background: transparent;
-            VerticalLayout {
-                alignment: center;
-                HorizontalLayout {
-                    alignment: end;
-                    @children
+            height: 4px;
+            border-radius: 2px;
+            background: Palette.surface-2;
+            opacity: root.bar-visible ? 1 : 0;
+            animate opacity { duration: 380ms; easing: ease-in-out; }
+            fill := Rectangle {
+                x: 0; y: 0;
+                height: parent.height;
+                width: parent.width * root.bar-progress;
+                border-radius: 2px;
+                clip: true;
+                background: data.finished-fail && !data.injected ? Palette.error-c
+                          : root.celebrating ? Palette.success-dot
+                                             : Palette.ink;
+                animate width { duration: 520ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                animate background { duration: 300ms; easing: ease-out; }
+                if data.working: Rectangle {
+                    y: 0;
+                    width: 70px;
+                    height: parent.height;
+                    x: mod(animation-tick() / 1ms, 1100) / 1100 * (fill.width + 70px) - 70px;
+                    background: @linear-gradient(90deg, Palette.ink.with-alpha(0) 0%,
+                        (Palette.dark ? #000000 : #ffffff).with-alpha(0.55) 50%, Palette.ink.with-alpha(0) 100%);
+                }
+            }
+        }
+
+        Rectangle {
+            height: 52px;
+            border-radius: 14px;
+            background: data.injected
+                ? (main-touch.has-hover ? Palette.surface-3 : Palette.surface-2)
+                : root.busy || root.unsupported ? Palette.disabled
+                : main-touch.has-hover ? Palette.ink-hover : Palette.ink;
+            animate background { duration: 130ms; easing: ease-out; }
+
+            main-touch := TouchArea {
+                enabled: !root.busy && !root.unsupported;
+                mouse-cursor: root.busy || root.unsupported ? MouseCursor.default : MouseCursor.pointer;
+                clicked => {
+                    if (data.injected) { root.uninject(); } else { root.inject(); }
+                }
+            }
+            Text {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                text: root.celebrating ? "Injected"
+                    : data.injected ? "Uninject"
+                    : root.unsupported ? data.note
+                    : root.busy ? (data.working ? "Injecting…  \{data.progress}%" : "Injecting…")
+                    : data.finished-fail ? "Try again"
+                                         : "Inject";
+                color: root.celebrating ? Palette.success
+                     : data.injected ? Palette.text
+                     : root.busy || root.unsupported ? Palette.disabled-text
+                                 : Palette.ink-text;
+                font-size: 16px;
+                font-weight: 700;
+            }
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: root.auto-inject ? "Auto-inject is on" : "Auto-inject is off  ·";
+                color: Palette.text-muted;
+                font-size: 13px;
+            }
+            if !root.auto-inject: Rectangle {
+                width: on-text.preferred-width;
+                height: on-text.preferred-height;
+                on-touch := TouchArea {
+                    clicked => { root.enable-auto-inject(); }
+                    mouse-cursor: MouseCursor.pointer;
+                }
+                on-text := Text {
+                    text: "turn on";
+                    color: Palette.link;
+                    font-size: 13px;
+                    font-weight: on-touch.has-hover ? 700 : 600;
                 }
             }
         }
     }
 }
 
-component SectionHeader inherits Rectangle {
-    in property <string> label;
-    height: 18px;
-    background: transparent;
-    Text {
+component MiniRow inherits Rectangle {
+    in property <PRow> data;
+    in property <bool> current: false;
+    callback clicked();
+    callback context-menu();
+
+    property <bool> known: data.launcher-label != "" && data.launcher-label != "Unknown";
+
+    height: 52px;
+    border-radius: 8px;
+    background: root.current ? Palette.surface
+              : touch.has-hover ? Palette.surface-2 : Palette.surface;
+    border-width: root.current ? 2px : (Palette.dark ? 1px : 0px);
+    border-color: root.current ? Palette.ink : Palette.border;
+    animate background, border-color { duration: 130ms; }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) { root.clicked(); }
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) { root.context-menu(); }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: data.injected ? Palette.success-dot
+                          : data.working ? Palette.ink
+                          : data.finished-fail ? Palette.error-c
+                                               : Palette.dot-idle;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text {
+                text: root.known
+                    ? (data.mc-version != "" ? data.launcher-label + " " + data.mc-version : data.launcher-label)
+                    : data.title;
+                color: Palette.text;
+                font-size: 14px;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                text: data.injected ? "Injected"
+                    : data.note != "" ? "Not supported"
+                    : data.working ? (data.stage != "" ? data.stage : "Working…")
+                    : data.finished-fail ? "Failed"
+                                         : "Not injected";
+                color: data.injected ? Palette.success
+                     : data.finished-fail ? Palette.error-c
+                                          : Palette.text-muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: root.current ? "selected" : "\{data.pid}";
+                color: root.current ? Palette.text : Palette.text-muted;
+                font-size: 12px;
+                font-weight: root.current ? 600 : 400;
+            }
+        }
+    }
+}
+
+component SmoothScroll inherits Rectangle {
+    in-out property <length> offset: 0px;
+    property <length> content-h: content.preferred-height;
+    property <length> max-offset: max(0px, root.content-h - root.height);
+    property <length> shown-offset: min(root.offset, root.max-offset);
+    clip: true;
+
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        scroll-event(e) => {
+            if (root.max-offset <= 0px) { return reject; }
+            root.offset = max(0px, min(root.max-offset, root.shown-offset - e.delta-y));
+            return accept;
+        }
+        content := VerticalLayout {
+            x: 0;
+            y: -root.shown-offset;
+            width: root.width;
+            alignment: start;
+            animate y { duration: 240ms; easing: ease-out; }
+            @children
+        }
+    }
+
+    if root.max-offset > 0px: Rectangle {
+        x: root.width - 7px;
+        width: 4px;
+        height: max(28px, root.height * root.height / root.content-h);
+        y: (root.height - self.height) * root.shown-offset / root.max-offset;
+        border-radius: 2px;
+        background: Palette.text-muted.with-alpha(0.35);
+        animate y { duration: 240ms; easing: ease-out; }
+    }
+}
+
+component PageFrame inherits Rectangle {
+    in property <bool> shown;
+    opacity: root.shown ? 1.0 : 0.0;
+    visible: self.opacity > 0.01;
+    animate opacity { duration: 200ms; easing: ease-out; }
+
+    Rectangle {
         x: 0;
-        y: 0;
-        width: parent.width;
-        height: parent.height;
-        text: root.label;
-        color: Palette.text-muted;
-        font-size: 11px;
-        font-weight: 700;
-        horizontal-alignment: left;
-        vertical-alignment: center;
+        y: root.shown ? 0px : 14px;
+        width: root.width;
+        height: root.height;
+        animate y { duration: 260ms; easing: ease-out; }
+        @children
+    }
+}
+
+
+component PageTitle inherits Text {
+    color: Palette.text;
+    font-size: 24px;
+    font-weight: 700;
+    horizontal-alignment: left;
+}
+
+component SectionHeader inherits Text {
+    color: Palette.text-muted;
+    font-size: 12px;
+    font-weight: 600;
+    horizontal-alignment: left;
+}
+
+component SettingRow inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+
+    height: 66px;
+    background: transparent;
+
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 14px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.title;
+                color: Palette.text;
+                font-size: 14px;
+                font-weight: 600;
+            }
+            if root.subtitle != "": Text {
+                text: root.subtitle;
+                color: Palette.text-muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: end;
+                @children
+            }
+        }
+    }
+}
+
+component Card inherits Rectangle {
+    background: Palette.surface;
+    border-radius: 14px;
+    border-width: Palette.dark ? 1px : 0px;
+    border-color: Palette.border;
+    clip: true;
+}
+
+component Divider inherits Rectangle {
+    height: 1px;
+    background: Palette.border;
+}
+
+component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int>  value;
+    callback changed-value();
+
+    height: 34px;
+    border-radius: 10px;
+    background: Palette.surface-2;
+
+    Rectangle {
+        x: 3px + root.value * (root.width - 6px) / max(1, root.options.length);
+        y: 3px;
+        width: (root.width - 6px) / max(1, root.options.length);
+        height: root.height - 6px;
+        border-radius: 8px;
+        background: Palette.surface;
+        animate x { duration: 240ms; easing: ease-in-out; }
+    }
+
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 3px;
+        for opt[i] in root.options: Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 8px;
+            background: root.value != i && seg-touch.has-hover ? Palette.surface-3.with-alpha(0.6) : transparent;
+            animate background { duration: 130ms; }
+            seg-touch := TouchArea {
+                clicked => {
+                    root.value = i;
+                    root.changed-value();
+                }
+                mouse-cursor: MouseCursor.pointer;
+            }
+            Text {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                text: opt;
+                color: root.value == i ? Palette.text : Palette.text-muted;
+                font-size: 12px;
+                font-weight: root.value == i ? 700 : 500;
+            }
+        }
+    }
+}
+
+component PathPicker inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> path;
+    callback browse();
+
+    spacing: 8px;
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text { text: root.title; color: Palette.text; font-size: 14px; font-weight: 600; }
+            Text { text: root.subtitle; color: Palette.text-muted; font-size: 12px; }
+        }
+        VerticalLayout {
+            alignment: center;
+            SmallButton { label: "Browse…"; clicked => { root.browse(); } }
+        }
+    }
+    Rectangle {
+        height: 30px;
+        border-radius: 8px;
+        background: Palette.surface-2;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            Text {
+                text: root.path != "" ? root.path : "Default (auto-detect)";
+                color: root.path != "" ? Palette.text : Palette.text-muted;
+                font-size: 11px;
+                font-family: "Consolas";
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
     }
 }
 
@@ -591,6 +952,7 @@ component SettingsPage inherits Rectangle {
     in-out property <string> lunar-log-path: "";
     in-out property <string> badlion-log-path: "";
     in-out property <string> legacy-badlion-log-path: "";
+    in-out property <int>  theme: 0;
 
     callback settings-changed();
     callback pick-custom-dll();
@@ -600,87 +962,74 @@ component SettingsPage inherits Rectangle {
 
     background: transparent;
 
-    ScrollView {
+    changed dll-slot => { dll-seg.value = root.dll-slot == 2 ? 1 : 0; }
+
+    SmoothScroll {
         x: 0; y: 0;
         width: root.width;
         height: root.height;
-        viewport-width: root.width;
 
         VerticalLayout {
             width: root.width;
             padding-left: 28px;
             padding-right: 28px;
-            padding-top: 18px;
+            padding-top: 8px;
             padding-bottom: 24px;
-            spacing: 18px;
+            spacing: 16px;
 
-            Text {
-                horizontal-stretch: 1;
-                text: "Settings";
-                color: Palette.text;
-                font-size: 22px;
-                font-weight: 700;
-                horizontal-alignment: left;
+            PageTitle { text: "Settings"; }
+
+            VerticalLayout {
+                spacing: 8px;
+                SectionHeader { text: "Appearance"; }
+                Card {
+                    HorizontalLayout {
+                        padding: 18px;
+                        spacing: 16px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+                            Text { text: "Theme"; color: Palette.text; font-size: 14px; font-weight: 600; }
+                            Text { text: "System follows the Windows light/dark setting."; color: Palette.text-muted; font-size: 12px; }
+                        }
+                        Segmented {
+                            width: 240px;
+                            options: ["System", "Light", "Dark"];
+                            value <=> root.theme;
+                            changed-value => { root.settings-changed(); }
+                        }
+                    }
+                }
             }
 
             VerticalLayout {
                 spacing: 8px;
-                SectionHeader { label: "BEHAVIOR"; }
-                Rectangle {
-                    background: Palette.card;
-                    border-radius: 12px;
-                    border-width: 1px;
-                    border-color: Palette.border;
-                    clip: true;
-
+                SectionHeader { text: "Behaviour"; }
+                Card {
                     VerticalLayout {
                         SettingRow {
                             title: "Auto-inject on detect";
-                            subtitle: "Inject the moment a Minecraft instance is detected.";
-                            Toggle {
-                                value <=> root.auto-inject;
-                                toggled => { root.settings-changed(); }
-                            }
+                            subtitle: "Inject the moment a Minecraft window is found.";
+                            Toggle { value <=> root.auto-inject; toggled => { root.settings-changed(); } }
                         }
-                        Rectangle { height: 1px; background: Palette.border; }
+                        Divider {}
                         SettingRow {
                             title: "Minimize to tray on close";
                             subtitle: "Keep the loader running in the system tray when you close it.";
-                            Toggle {
-                                value <=> root.minimize-to-tray;
-                                toggled => { root.settings-changed(); }
-                            }
+                            Toggle { value <=> root.minimize-to-tray; toggled => { root.settings-changed(); } }
                         }
-                        Rectangle { height: 1px; background: Palette.border; }
+                        Divider {}
                         SettingRow {
                             title: "Start with Windows";
-                            subtitle: "Launch the loader automatically when you sign in.";
-                            Toggle {
-                                value <=> root.start-with-windows;
-                                toggled => { root.settings-changed(); }
-                            }
+                            subtitle: "Open the loader when you sign in.";
+                            Toggle { value <=> root.start-with-windows; toggled => { root.settings-changed(); } }
                         }
-                    }
-                }
-            }
-
-            VerticalLayout {
-                spacing: 8px;
-                SectionHeader { label: "UPDATES"; }
-                Rectangle {
-                    background: Palette.card;
-                    border-radius: 12px;
-                    border-width: 1px;
-                    border-color: Palette.border;
-                    clip: true;
-                    VerticalLayout {
+                        Divider {}
                         SettingRow {
                             title: "Check for updates automatically";
-                            subtitle: "Periodic background checks against the release feed.";
-                            Toggle {
-                                value <=> root.auto-check-updates;
-                                toggled => { root.settings-changed(); }
-                            }
+                            subtitle: "Looks for a new release when the loader starts.";
+                            Toggle { value <=> root.auto-check-updates; toggled => { root.settings-changed(); } }
                         }
                     }
                 }
@@ -688,95 +1037,49 @@ component SettingsPage inherits Rectangle {
 
             VerticalLayout {
                 spacing: 8px;
-                SectionHeader { label: "DLL SLOT"; }
-                Rectangle {
-                    background: Palette.card;
-                    border-radius: 12px;
-                    border-width: 1px;
-                    border-color: Palette.border;
-
+                SectionHeader { text: "DLL"; }
+                Card {
                     VerticalLayout {
-                        padding: 16px;
+                        padding: 18px;
                         spacing: 12px;
-
-                        VerticalLayout {
-                            spacing: 3px;
-                            Text {
-                                horizontal-stretch: 1;
-                                text: "Which OVson.dll the loader injects";
-                                color: Palette.text;
-                                font-size: 13px;
-                                font-weight: 600;
-                                horizontal-alignment: left;
-                            }
-                            Text {
-                                horizontal-stretch: 1;
-                                text: "Stable uses the bundled DLL. Pick Custom to point at a .dll on disk for testing your own build.";
-                                color: Palette.text-muted;
-                                font-size: 11px;
-                                horizontal-alignment: left;
-                                wrap: word-wrap;
-                            }
-                        }
-
                         HorizontalLayout {
-                            spacing: 8px;
-                            for opt[i] in [{label: "Stable", idx: 0},
-                                           {label: "Custom", idx: 2}]:
-                            Rectangle {
-                                height: 32px;
+                            spacing: 16px;
+                            VerticalLayout {
                                 horizontal-stretch: 1;
-                                border-radius: 7px;
-                                background: root.dll-slot == opt.idx
-                                            ? Palette.accent-dim
-                                            : (slot-touch.has-hover
-                                               ? Palette.card-hover
-                                               : transparent);
-                                border-width: 1px;
-                                border-color: root.dll-slot == opt.idx
-                                              ? Palette.accent
-                                              : Palette.border-hover;
-                                animate background, border-color {
-                                    duration: 130ms;
-                                }
-                                slot-touch := TouchArea {
-                                    clicked => {
-                                        root.dll-slot = opt.idx;
-                                        root.settings-changed();
-                                        if (opt.idx == 2) {
-                                            root.pick-custom-dll();
-                                        }
-                                    }
-                                    mouse-cursor: MouseCursor.pointer;
-                                }
+                                spacing: 2px;
+                                Text { text: "Which OVson.dll is injected"; color: Palette.text; font-size: 14px; font-weight: 600; }
                                 Text {
-                                    x: (parent.width - self.width) / 2;
-                                    y: (parent.height - self.height) / 2;
-                                    text: opt.label;
-                                    color: root.dll-slot == opt.idx
-                                           ? Palette.text
-                                           : Palette.text-dim;
-                                    font-size: 11px;
-                                    font-weight: root.dll-slot == opt.idx
-                                                 ? 700 : 600;
+                                    text: "Bundled is the DLL inside the loader. Custom injects a .dll from disk, for testing your own build.";
+                                    color: Palette.text-muted;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                dll-seg := Segmented {
+                                    width: 200px;
+                                    options: ["Bundled", "Custom"];
+                                    value: root.dll-slot == 2 ? 1 : 0;
+                                    changed-value => {
+                                        root.dll-slot = self.value == 1 ? 2 : 0;
+                                        root.settings-changed();
+                                        if (self.value == 1) { root.pick-custom-dll(); }
+                                    }
                                 }
                             }
                         }
-
-                        if dll-slot == 2 && custom-dll-path != "": Rectangle {
-                            background: #14151b;
-                            border-radius: 6px;
-                            border-width: 1px;
-                            border-color: Palette.border;
+                        if root.dll-slot == 2 && root.custom-dll-path != "": Rectangle {
                             height: 30px;
+                            border-radius: 8px;
+                            background: Palette.surface-2;
                             HorizontalLayout {
                                 padding-left: 10px;
                                 padding-right: 10px;
-                                alignment: start;
                                 Text {
-                                    text: custom-dll-path;
+                                    text: root.custom-dll-path;
                                     color: Palette.text-dim;
-                                    font-size: 10px;
+                                    font-size: 11px;
                                     font-family: "Consolas";
                                     overflow: elide;
                                     vertical-alignment: center;
@@ -789,197 +1092,213 @@ component SettingsPage inherits Rectangle {
 
             VerticalLayout {
                 spacing: 8px;
-                SectionHeader { label: "PRE-GAME CHAT LOG PATHS"; }
-                Rectangle {
-                    background: Palette.card;
-                    border-radius: 12px;
-                    border-width: 1px;
-                    border-color: Palette.border;
-
+                SectionHeader { text: "Pre-game chat log paths"; }
+                Card {
                     VerticalLayout {
-                        padding: 16px;
-                        spacing: 14px;
-
-                        VerticalLayout {
-                            spacing: 6px;
-                            HorizontalLayout {
-                                alignment: space-between;
-                                VerticalLayout {
-                                    spacing: 2px;
-                                    Text {
-                                        text: "Lunar Client Log Path";
-                                        color: Palette.text;
-                                        font-size: 13px;
-                                        font-weight: 600;
-                                    }
-                                    Text {
-                                        text: "Log directory or log file for Lunar Client";
-                                        color: Palette.text-muted;
-                                        font-size: 11px;
-                                    }
-                                }
-                                Rectangle {
-                                    width: 76px;
-                                    height: 28px;
-                                    border-radius: 6px;
-                                    background: lunar-btn-touch.has-hover ? Palette.card-hover : Palette.accent-dim;
-                                    border-width: 1px;
-                                    border-color: Palette.accent;
-                                    lunar-btn-touch := TouchArea {
-                                        clicked => { root.pick-lunar-log-path(); }
-                                        mouse-cursor: MouseCursor.pointer;
-                                    }
-                                    Text {
-                                        x: (parent.width - self.width) / 2;
-                                        y: (parent.height - self.height) / 2;
-                                        text: "Browse...";
-                                        color: Palette.text;
-                                        font-size: 11px;
-                                        font-weight: 600;
-                                    }
-                                }
-                            }
-                            Rectangle {
-                                background: #14151b;
-                                border-radius: 6px;
-                                border-width: 1px;
-                                border-color: Palette.border;
-                                height: 28px;
-                                HorizontalLayout {
-                                    padding-left: 10px;
-                                    padding-right: 10px;
-                                    Text {
-                                        text: root.lunar-log-path != "" ? root.lunar-log-path : "Default (Auto-detect)";
-                                        color: root.lunar-log-path != "" ? Palette.text : Palette.text-dim;
-                                        font-size: 10px;
-                                        font-family: "Consolas";
-                                        overflow: elide;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
+                        padding: 18px;
+                        spacing: 16px;
+                        PathPicker {
+                            title: "Lunar Client";
+                            subtitle: "Log folder or log file of Lunar Client.";
+                            path: root.lunar-log-path;
+                            browse => { root.pick-lunar-log-path(); }
                         }
-
-                        Rectangle { height: 1px; background: Palette.border; }
-
-                        VerticalLayout {
-                            spacing: 6px;
-                            HorizontalLayout {
-                                alignment: space-between;
-                                VerticalLayout {
-                                    spacing: 2px;
-                                    Text {
-                                        text: "Badlion Client Log Path";
-                                        color: Palette.text;
-                                        font-size: 13px;
-                                        font-weight: 600;
-                                    }
-                                    Text {
-                                        text: "Log directory or log file for Badlion Client";
-                                        color: Palette.text-muted;
-                                        font-size: 11px;
-                                    }
-                                }
-                                Rectangle {
-                                    width: 76px;
-                                    height: 28px;
-                                    border-radius: 6px;
-                                    background: badlion-btn-touch.has-hover ? Palette.card-hover : Palette.accent-dim;
-                                    border-width: 1px;
-                                    border-color: Palette.accent;
-                                    badlion-btn-touch := TouchArea {
-                                        clicked => { root.pick-badlion-log-path(); }
-                                        mouse-cursor: MouseCursor.pointer;
-                                    }
-                                    Text {
-                                        x: (parent.width - self.width) / 2;
-                                        y: (parent.height - self.height) / 2;
-                                        text: "Browse...";
-                                        color: Palette.text;
-                                        font-size: 11px;
-                                        font-weight: 600;
-                                    }
-                                }
-                            }
-                            Rectangle {
-                                background: #14151b;
-                                border-radius: 6px;
-                                border-width: 1px;
-                                border-color: Palette.border;
-                                height: 28px;
-                                HorizontalLayout {
-                                    padding-left: 10px;
-                                    padding-right: 10px;
-                                    Text {
-                                        text: root.badlion-log-path != "" ? root.badlion-log-path : "Default (Auto-detect)";
-                                        color: root.badlion-log-path != "" ? Palette.text : Palette.text-dim;
-                                        font-size: 10px;
-                                        font-family: "Consolas";
-                                        overflow: elide;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
+                        Divider {}
+                        PathPicker {
+                            title: "Badlion Client";
+                            subtitle: "Log folder or log file of Badlion Client.";
+                            path: root.badlion-log-path;
+                            browse => { root.pick-badlion-log-path(); }
                         }
+                        Divider {}
+                        PathPicker {
+                            title: "Legacy Badlion / Vanilla";
+                            subtitle: "Log folder or log file of legacy Badlion or vanilla Minecraft.";
+                            path: root.legacy-badlion-log-path;
+                            browse => { root.pick-legacy-badlion-log-path(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
-                        Rectangle { height: 1px; background: Palette.border; }
+component LogsPage inherits Rectangle {
+    in property <[LogLine]> lines;
+    in property <string>    log-path;
+    in property <int>       revision;
+    callback open-log-folder();
+    callback clear-log();
 
-                        VerticalLayout {
-                            spacing: 6px;
-                            HorizontalLayout {
-                                alignment: space-between;
-                                VerticalLayout {
-                                    spacing: 2px;
-                                    Text {
-                                        text: "Legacy Badlion / Vanilla Log Path";
-                                        color: Palette.text;
-                                        font-size: 13px;
-                                        font-weight: 600;
-                                    }
-                                    Text {
-                                        text: "Log directory or log file for Legacy Badlion / Vanilla";
-                                        color: Palette.text-muted;
-                                        font-size: 11px;
-                                    }
+    background: transparent;
+
+    changed revision => {
+        log-scroll.offset = 1000000px;  // clamped to the end
+    }
+
+    VerticalLayout {
+        padding-left: 28px;
+        padding-right: 28px;
+        padding-top: 8px;
+        padding-bottom: 12px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                PageTitle { text: "Live log"; }
+                Text {
+                    text: root.log-path != "" ? root.log-path : "Waiting for an injected game…";
+                    color: Palette.text-muted;
+                    font-size: 11px;
+                    overflow: elide;
+                }
+            }
+            VerticalLayout { alignment: center; SmallButton { label: "Open folder"; clicked => { root.open-log-folder(); } } }
+            VerticalLayout { alignment: center; SmallButton { label: "Clear"; clicked => { root.clear-log(); } } }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            background: Palette.log-bg;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Palette.border;
+            clip: true;
+
+            log-scroll := SmoothScroll {
+                x: 0; y: 0;
+                width: parent.width;
+                height: parent.height;
+
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 1px;
+                    for line in root.lines: Text {
+                        text: line.text;
+                        color: line.level == 2 ? Palette.error-c
+                             : line.level == 1 ? Palette.warn-text
+                                               : Palette.text-dim;
+                        font-family: "Consolas";
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                    if root.lines.length == 0: Text {
+                        text: "Nothing logged yet. Inject into a game to see its live output here.";
+                        color: Palette.text-muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component PluginsPage inherits Rectangle {
+    in property <[PluginRow]> plugins;
+    in property <string> note;
+    callback toggle-plugin(int);
+    callback add-plugin();
+    callback open-folder();
+    callback refresh();
+
+    background: transparent;
+
+    VerticalLayout {
+        padding-left: 28px;
+        padding-right: 28px;
+        padding-top: 8px;
+        padding-bottom: 12px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                PageTitle { text: "Plugins"; }
+                Text {
+                    text: root.note != "" ? root.note
+                        : "A plugin you turn off stays off. Changes apply the next time OVson is injected.";
+                    color: Palette.text-muted;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+            VerticalLayout { alignment: center; SmallButton { label: "Refresh"; clicked => { root.refresh(); } } }
+            VerticalLayout { alignment: center; SmallButton { label: "Open folder"; clicked => { root.open-folder(); } } }
+            VerticalLayout { alignment: center; SmallButton { label: "Add plugin…"; strong: true; clicked => { root.add-plugin(); } } }
+        }
+
+        Card {
+            vertical-stretch: 1;
+            if root.plugins.length == 0: VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                Text {
+                    text: "No plugins yet";
+                    color: Palette.text;
+                    font-size: 16px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Add a plugin .jar, or drop it into the plugins folder.";
+                    color: Palette.text-muted;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                }
+            }
+            if root.plugins.length > 0: SmoothScroll {
+                x: 0; y: 0;
+                width: parent.width;
+                height: parent.height;
+                VerticalLayout {
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+                    for p[i] in root.plugins: VerticalLayout {
+                        if i > 0: Divider {}
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 18px;
+                            padding-top: 12px;
+                            padding-bottom: 12px;
+                            spacing: 14px;
+                            ClientMark {
+                                size: 38px;
+                                initial: p.name != "" ? "P" : "?";
+                                tint: p.problem != "" ? Palette.error-c : Palette.link;
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: p.name != "" ? p.name + (p.version != "" ? "  " + p.version : "") : p.file;
+                                    color: p.enabled || p.name == "" ? Palette.text : Palette.text-muted;
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                    overflow: elide;
                                 }
-                                Rectangle {
-                                    width: 76px;
-                                    height: 28px;
-                                    border-radius: 6px;
-                                    background: legacy-btn-touch.has-hover ? Palette.card-hover : Palette.accent-dim;
-                                    border-width: 1px;
-                                    border-color: Palette.accent;
-                                    legacy-btn-touch := TouchArea {
-                                        clicked => { root.pick-legacy-badlion-log-path(); }
-                                        mouse-cursor: MouseCursor.pointer;
-                                    }
-                                    Text {
-                                        x: (parent.width - self.width) / 2;
-                                        y: (parent.height - self.height) / 2;
-                                        text: "Browse...";
-                                        color: Palette.text;
-                                        font-size: 11px;
-                                        font-weight: 600;
-                                    }
+                                Text {
+                                    text: p.problem != "" ? p.problem
+                                        : p.name == "" ? "Not loaded yet: it loads the next time OVson is injected."
+                                        : (p.author != "" ? "by " + p.author + "  ·  " : "") + p.file
+                                          + (p.enabled ? "" : "  ·  off");
+                                    color: p.problem != "" ? Palette.error-c : Palette.text-muted;
+                                    font-size: 12px;
+                                    overflow: elide;
                                 }
                             }
-                            Rectangle {
-                                background: #14151b;
-                                border-radius: 6px;
-                                border-width: 1px;
-                                border-color: Palette.border;
-                                height: 28px;
-                                HorizontalLayout {
-                                    padding-left: 10px;
-                                    padding-right: 10px;
-                                    Text {
-                                        text: root.legacy-badlion-log-path != "" ? root.legacy-badlion-log-path : "Default (Auto-detect)";
-                                        color: root.legacy-badlion-log-path != "" ? Palette.text : Palette.text-dim;
-                                        font-size: 10px;
-                                        font-family: "Consolas";
-                                        overflow: elide;
-                                        vertical-alignment: center;
-                                    }
+                            if p.name != "": VerticalLayout {
+                                alignment: center;
+                                Toggle {
+                                    value: p.enabled;
+                                    toggled => { root.toggle-plugin(i); }
                                 }
                             }
                         }
@@ -990,16 +1309,395 @@ component SettingsPage inherits Rectangle {
     }
 }
 
+component StatusDot inherits Rectangle {
+    in property <int> level;
+    width: 20px;
+    height: 20px;
+    border-radius: 10px;
+    background: root.level == 0 ? Palette.success-bg
+              : root.level == 1 ? Palette.warn-bg
+              : root.level == 2 ? Palette.error-bg
+                                : Palette.surface-2;
+    Text {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        text: root.level == 0 ? "✓" : root.level == 1 ? "!" : root.level == 2 ? "×" : "i";
+        color: root.level == 0 ? Palette.success
+             : root.level == 1 ? Palette.warn-text
+             : root.level == 2 ? Palette.error-c
+                               : Palette.text-muted;
+        font-size: 12px;
+        font-weight: 800;
+    }
+}
+
+component DiagnosticsPage inherits Rectangle {
+    in property <[DiagItem]> items;
+    in property <string> summary;
+    callback run();
+    callback copy-report();
+
+    background: transparent;
+
+    VerticalLayout {
+        padding-left: 28px;
+        padding-right: 28px;
+        padding-top: 8px;
+        padding-bottom: 12px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                PageTitle { text: "Diagnostics"; }
+                Text {
+                    text: root.summary;
+                    color: Palette.text-muted;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+            VerticalLayout { alignment: center; SmallButton { label: "Check again"; clicked => { root.run(); } } }
+            VerticalLayout { alignment: center; SmallButton { label: "Copy report"; strong: true; clicked => { root.copy-report(); } } }
+        }
+
+        Card {
+            vertical-stretch: 1;
+            SmoothScroll {
+                x: 0; y: 0;
+                width: parent.width;
+                height: parent.height;
+                VerticalLayout {
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+                    for c[i] in root.items: VerticalLayout {
+                        if i > 0: Divider {}
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 18px;
+                            padding-top: 11px;
+                            padding-bottom: 11px;
+                            spacing: 14px;
+                            VerticalLayout { alignment: start; padding-top: 1px; StatusDot { level: c.level; } }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    text: c.title;
+                                    color: Palette.text;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: c.detail;
+                                    color: Palette.text-muted;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component AboutPage inherits Rectangle {
+    in property <string> build-version: "0.0.0";
+    callback open-github();
+
+    background: transparent;
+
+    VerticalLayout {
+        padding: 36px;
+        spacing: 14px;
+        alignment: center;
+
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("ovson_logo.png");
+                image-fit: contain;
+                width: 88px;
+                height: 88px;
+            }
+        }
+        Text {
+            text: "OVson";
+            color: Palette.text;
+            font-size: 30px;
+            font-weight: 800;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: "Bedwars overlay  ·  v" + root.build-version;
+            color: Palette.text-muted;
+            font-size: 13px;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            SmallButton { label: "GitHub"; strong: true; clicked => { root.open-github(); } }
+        }
+        Text {
+            text: "Made by alperenproo";
+            color: Palette.text-muted;
+            font-size: 12px;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+component TrayGameRow inherits Rectangle {
+    in property <PRow> data;
+    callback action();
+
+    property <bool> known: data.launcher-label != "" && data.launcher-label != "Unknown";
+
+    height: 62px;
+    border-radius: 12px;
+    background: data.injected ? Palette.success-bg : Palette.surface-2;
+    border-width: 1px;
+    border-color: data.injected ? Palette.success-dot.with-alpha(0.35) : Palette.border;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 9px;
+                height: 9px;
+                border-radius: 4.5px;
+                background: data.launcher-color;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+            Text {
+                text: root.known
+                    ? (data.mc-version != "" ? data.launcher-label + " " + data.mc-version : data.launcher-label)
+                    : data.title;
+                color: Palette.text;
+                font-size: 15px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: data.injected ? "Running"
+                    : data.note != "" ? "Not supported"
+                    : data.working ? (data.stage != "" ? data.stage : "Working…")
+                    : data.finished-fail ? "Failed"
+                                         : "Not injected";
+                color: data.injected ? Palette.success
+                     : data.finished-fail ? Palette.error-c
+                                          : Palette.text-muted;
+                font-size: 12px;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: act-text.preferred-width + 26px;
+                height: 34px;
+                border-radius: 9px;
+                background: data.working ? Palette.disabled
+                          : data.injected ? (act-touch.has-hover ? Palette.surface-3 : Palette.surface)
+                          : (act-touch.has-hover ? Palette.ink-hover : Palette.ink);
+                animate background { duration: 130ms; }
+                act-touch := TouchArea {
+                    enabled: !data.working && (data.injected || data.note == "");
+                    mouse-cursor: data.working ? MouseCursor.default : MouseCursor.pointer;
+                    clicked => { root.action(); }
+                }
+                act-text := Text {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    text: data.injected ? "Uninject" : "Inject";
+                    color: data.working ? Palette.disabled-text
+                         : data.injected ? Palette.text : Palette.ink-text;
+                    font-size: 13px;
+                    font-weight: 700;
+                }
+            }
+        }
+    }
+}
+
+export component TrayPopup inherits Window {
+    title: "OVson Tray";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: "Segoe UI";
+    width: 320px;
+
+    in property <[PRow]> processes: [];
+    in property <string> build-version: "0.0.0";
+    in property <int> repaint: 0;
+    in-out property <bool> auto-inject: false;
+    in-out property <bool> start-with-windows: false;
+
+    callback row-action(int);
+    callback auto-inject-toggled();
+    callback start-with-windows-toggled();
+    callback open-main();
+    callback quit();
+
+    Rectangle {
+        background: Palette.surface;
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: Palette.border;
+
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                spacing: 10px;
+                Image {
+                    source: @image-url("ovson_logo.png");
+                    width: 26px;
+                    height: 26px;
+                    image-fit: contain;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: "OVson";
+                    color: Palette.text;
+                    font-size: 16px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "v" + root.build-version;
+                    color: Palette.text-muted;
+                    font-size: 12px;
+                    font-family: "Consolas";
+                    vertical-alignment: center;
+                }
+            }
+
+            for proc[i] in root.processes: TrayGameRow {
+                data: proc;
+                action => { root.row-action(i); }
+            }
+            if root.processes.length == 0: Rectangle {
+                height: 48px;
+                border-radius: 12px;
+                background: Palette.surface-2;
+                Text {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    text: "No Minecraft window open";
+                    color: Palette.text-muted;
+                    font-size: 13px;
+                }
+            }
+
+            HorizontalLayout {
+                height: 34px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Auto-inject";
+                    color: Palette.text-dim;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Toggle { value <=> root.auto-inject; toggled => { root.auto-inject-toggled(); } }
+                }
+            }
+            HorizontalLayout {
+                height: 34px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Start with Windows";
+                    color: Palette.text-dim;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Toggle { value <=> root.start-with-windows; toggled => { root.start-with-windows-toggled(); } }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 42px;
+                    border-radius: 10px;
+                    background: open-touch.has-hover ? Palette.surface-3 : Palette.surface-2;
+                    animate background { duration: 130ms; }
+                    open-touch := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.open-main(); }
+                    }
+                    Text {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        text: "Open OVson";
+                        color: Palette.text;
+                        font-size: 13px;
+                        font-weight: 700;
+                    }
+                }
+                Rectangle {
+                    width: 72px;
+                    height: 42px;
+                    border-radius: 10px;
+                    background: quit-touch.has-hover ? Palette.error-bg : Palette.surface-2;
+                    animate background { duration: 130ms; }
+                    quit-touch := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.quit(); }
+                    }
+                    Text {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        text: "Quit";
+                        color: quit-touch.has-hover ? Palette.error-c : Palette.text;
+                        font-size: 13px;
+                        font-weight: 700;
+                    }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        x: 0; y: 0; width: root.width; height: root.height;
+        background: Math.mod(root.repaint, 2) == 1 ? #00000001 : #00000002;
+    }
+}
+
+
 export component MainWindow inherits Window {
     title: "OVson";
     icon: @image-url("ovson_logo.png");
-    width: 860px;
-    height: 600px;
+    width: 1040px;
+    height: 660px;
     background: transparent;
     no-frame: true;
+    default-font-family: "Segoe UI";
     forward-focus: kb;
 
     in property <[PRow]> processes: [];
+    in property <int> repaint: 0;
+    in property <SessionInfo> session;
+    in property <image> session-head;
+    in property <bool> session-has-head;
+    in property <int> hero-index: -1;
     in property <string> status-text: "Ready";
     in property <int> phase: 0;
     in property <int> selected-count: 0;
@@ -1009,6 +1707,8 @@ export component MainWindow inherits Window {
     in property <string> update-status: "";
     in property <int>    update-progress: 0;
     in property <bool>   update-available: false;
+    in property <int>    update-summary: 0;
+    in property <string> release-notes: "";
 
     in-out property <int> active-page: 0;
     in property <string>  build-version: "0.0.0";
@@ -1022,11 +1722,13 @@ export component MainWindow inherits Window {
     in-out property <string> setting-lunar-log-path: "";
     in-out property <string> setting-badlion-log-path: "";
     in-out property <string> setting-legacy-badlion-log-path: "";
+    in-out property <int>    setting-theme: 0;
 
     callback inject-clicked();
     callback close-clicked();
     callback minimize-clicked();
     callback toggle-row(int);
+    callback focus-row(int);
     callback uninject-row(int);
     callback install-update();
     callback open-github();
@@ -1040,11 +1742,24 @@ export component MainWindow inherits Window {
 
     in property <[LogLine]> log-lines: [];
     in property <string>    log-path: "";
+    in property <int>       log-revision: 0;
     callback open-log-folder();
     callback clear-log();
 
+    in property <[PluginRow]> plugins: [];
+    in property <string> plugins-note: "";
+    callback refresh-plugins();
+    callback toggle-plugin(int);
+    callback add-plugin();
+    callback open-plugins-folder();
+
+    in property <[DiagItem]> diag-items: [];
+    in property <string> diag-summary: "";
+    callback run-diagnostics();
+    callback copy-diagnostics();
+
     in property <int> dump-count: 0;
-    
+
     in property <[MarkdownBlock]> announcements: [];
     callback open-link(string);
     in-out property <bool> show-report-modal: false;
@@ -1054,18 +1769,17 @@ export component MainWindow inherits Window {
     callback report-modal-yes();
     callback report-modal-no();
 
+    out property <length> nav-end: nav.x + nav.width;
+
     property <bool> docked: phase >= 1;
     property <bool> chrome-on: phase >= 1;
     property <float> chrome-opacity: chrome-on ? 1.0 : 0.0;
-    property <length> logo-text-size: docked ? 18px : 52px;
-    property <length> logo-width: docked ? 110px : 320px;
+    property <length> logo-text-size: docked ? 19px : 52px;
+    property <length> logo-width: docked ? 96px : 300px;
     property <length> logo-height: docked ? 24px : 78px;
-    property <length> logo-x: docked
-        ? 24px
-        : max(0px, (root.width - logo-width) / 2);
-    property <length> logo-y: docked
-        ? 12px
-        : max(0px, (root.height - logo-height) / 2);
+    property <length> logo-x: docked ? 26px : max(0px, (root.width - logo-width) / 2);
+    property <length> logo-y: docked ? 16px : max(0px, (root.height - logo-height) / 2);
+    property <PRow> hero: root.hero-index >= 0 ? root.processes[root.hero-index] : root.processes[0];
 
     Rectangle {
         x: 0; y: 0; width: root.width; height: root.height;
@@ -1073,306 +1787,297 @@ export component MainWindow inherits Window {
         border-radius: 16px;
         border-width: 1px;
         border-color: Palette.border.with-alpha(chrome-opacity);
-        animate background, border-color {
-            duration: 600ms; easing: ease-out;
-        }
+        animate background, border-color { duration: 600ms; easing: ease-out; }
 
         VerticalLayout {
             opacity: chrome-opacity;
             animate opacity { duration: 500ms; easing: ease-out; }
 
             Rectangle {
-                height: 48px;
+                height: 56px;
                 background: transparent;
 
+                nav := HorizontalLayout {
+                    x: 146px;
+                    y: 14px;
+                    width: self.preferred-width;
+                    height: 28px;
+                    spacing: 20px;
+                    nav-home := NavLink { label: "Home";        active: root.active-page == 0; clicked => { root.active-page = 0; } }
+                    nav-plugins := NavLink { label: "Plugins";     active: root.active-page == 4; clicked => { root.active-page = 4; root.refresh-plugins(); } }
+                    nav-diag := NavLink { label: "Diagnostics"; active: root.active-page == 5; clicked => { root.active-page = 5; root.run-diagnostics(); } }
+                    nav-settings := NavLink { label: "Settings";    active: root.active-page == 1; clicked => { root.active-page = 1; } }
+                    nav-logs := NavLink { label: "Logs";        active: root.active-page == 3; clicked => { root.active-page = 3; } }
+                    nav-about := NavLink { label: "About";       active: root.active-page == 2; clicked => { root.active-page = 2; } }
+                }
+
+                Rectangle {
+                    property <length> link-x: root.active-page == 0 ? nav-home.x
+                        : root.active-page == 4 ? nav-plugins.x
+                        : root.active-page == 5 ? nav-diag.x
+                        : root.active-page == 1 ? nav-settings.x
+                        : root.active-page == 3 ? nav-logs.x
+                        : nav-about.x;
+                    property <length> link-w: root.active-page == 0 ? nav-home.width
+                        : root.active-page == 4 ? nav-plugins.width
+                        : root.active-page == 5 ? nav-diag.width
+                        : root.active-page == 1 ? nav-settings.width
+                        : root.active-page == 3 ? nav-logs.width
+                        : nav-about.width;
+                    x: nav.x + self.link-x + 2px;
+                    y: nav.y + nav.height - 3px;
+                    width: self.link-w - 4px;
+                    height: 2px;
+                    border-radius: 1px;
+                    background: Palette.text;
+                    animate x, width { duration: 280ms; easing: ease-in-out; }
+                }
+
                 HorizontalLayout {
-                    x: (parent.width - self.preferred-width) / 2;
-                    y: 11px;
-                    spacing: 6px;
-                    height: 26px;
-
-                    NavButton {
-                        label: "Home";
-                        active: root.active-page == 0;
-                        clicked => { root.active-page = 0; }
+                    x: parent.width - self.preferred-width - 14px;
+                    y: 13px;
+                    width: self.preferred-width;
+                    height: 30px;
+                    spacing: 4px;
+                    ThemeButton {
+                        clicked => {
+                            root.setting-theme = Palette.dark ? 1 : 2;
+                            root.settings-changed();
+                        }
                     }
-                    NavButton {
-                        label: "Settings";
-                        active: root.active-page == 1;
-                        clicked => { root.active-page = 1; }
-                    }
-                    NavButton {
-                        label: "Logs";
-                        active: root.active-page == 3;
-                        clicked => { root.active-page = 3; }
-                    }
-                    NavButton {
-                        label: "About";
-                        active: root.active-page == 2;
-                        clicked => { root.active-page = 2; }
-                    }
-                }
-
-                Rectangle {
-                    x: parent.width - 70px;
-                    y: 10px;
-                    width: 28px;
-                    height: 28px;
-                    border-radius: 6px;
-                    background: minimize-touch.has-hover ? #2b2c34 : transparent;
-                    animate background { duration: 140ms; }
-
-                    Rectangle {
-                        x: (parent.width - 12px) / 2;
-                        y: (parent.height - 2px) / 2;
-                        width: 12px;
-                        height: 2px;
-                        background: minimize-touch.has-hover ? Palette.text : Palette.text-muted;
-                        animate background { duration: 140ms; }
-                    }
-
-                    minimize-touch := TouchArea {
-                        width: 100%; height: 100%;
-                        clicked => { root.minimize-clicked(); }
-                        mouse-cursor: MouseCursor.pointer;
-                    }
-                }
-
-                Rectangle {
-                    x: parent.width - 36px;
-                    y: 10px;
-                    width: 28px;
-                    height: 28px;
-                    border-radius: 6px;
-                    background: close-touch.has-hover ? #2b2c34 : transparent;
-                    animate background { duration: 140ms; }
-
-                    Image {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        width: 12px;
-                        height: 12px;
-                        colorize: close-touch.has-hover
-                                  ? Palette.text : Palette.text-muted;
-                        source: @image-url("close.svg");
-                        animate colorize { duration: 140ms; }
-                    }
-
-                    close-touch := TouchArea {
-                        width: 100%; height: 100%;
-                        clicked => { root.close-clicked(); }
-                        mouse-cursor: MouseCursor.pointer;
-                    }
-                }
-
-                Rectangle {
-                    x: 0; y: parent.height - 1px;
-                    width: parent.width; height: 1px;
-                    background: Palette.border;
+                    WindowButton { clicked => { root.minimize-clicked(); } }
+                    WindowButton { is-close: true; clicked => { root.close-clicked(); } }
                 }
             }
 
-            if active-page != 0: Rectangle {
+            Rectangle {
                 vertical-stretch: 1;
-                if active-page == 3: LogsPage {
+                PageFrame {
                     width: parent.width;
                     height: parent.height;
-                    lines: root.log-lines;
-                    log-path: root.log-path;
-                    open-log-folder => { root.open-log-folder(); }
-                    clear-log => { root.clear-log(); }
-                }
-                if active-page == 1: SettingsPage {
-                    width: parent.width;
-                    height: parent.height;
-                    auto-inject        <=> root.setting-auto-inject;
-                    start-with-windows <=> root.setting-start-with-windows;
-                    minimize-to-tray   <=> root.setting-minimize-to-tray;
-                    auto-check-updates <=> root.setting-auto-check-updates;
-                    dll-slot           <=> root.setting-dll-slot;
-                    custom-dll-path:        root.setting-custom-dll-path;
-                    lunar-log-path          <=> root.setting-lunar-log-path;
-                    badlion-log-path        <=> root.setting-badlion-log-path;
-                    legacy-badlion-log-path <=> root.setting-legacy-badlion-log-path;
-                    settings-changed => { root.settings-changed(); }
-                    pick-custom-dll => { root.pick-custom-dll(); }
-                    pick-lunar-log-path => { root.pick-lunar-log-path(); }
-                    pick-badlion-log-path => { root.pick-badlion-log-path(); }
-                    pick-legacy-badlion-log-path => { root.pick-legacy-badlion-log-path(); }
-                }
-                if active-page == 2: AboutPage {
-                    width: parent.width;
-                    height: parent.height;
-                    build-version: root.build-version;
-                    open-github => { root.open-github(); }
-                }
-            }
-
-            if active-page == 0: HorizontalLayout {
-                padding-left: 28px;
-                padding-right: 28px;
-                padding-top: 22px;
-                padding-bottom: 6px;
-                Text {
-                    text: "MINECRAFT INSTANCES";
-                    color: Palette.text;
-                    font-size: 12px;
-                    font-weight: 600;
-                    horizontal-stretch: 1;
-                }
-                Text {
-                    text: processes.length == 0  ? "Waiting for Minecraft…"
-                        : processes.length == 1  ? "1 detected"
-                                                 : "\{processes.length} detected";
-                    color: Palette.text-muted;
-                    font-size: 11px;
-                    horizontal-alignment: right;
-                }
-            }
-
-            if active-page == 0: ScrollView {
-                x: 28px;
-                width: parent.width - 56px;
-                vertical-stretch: 1;
-
-                VerticalLayout {
-                    spacing: 16px;
-                    padding-bottom: 20px;
-
-                    if processes.length == 0: Rectangle {
-                        height: 160px;
-                        border-radius: 12px;
-                        background: Palette.panel;
-                        border-color: Palette.border;
-                        border-width: 1px;
-
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 6px;
-                            Text {
-                                text: "No Minecraft windows found";
-                                color: Palette.text;
-                                font-size: 15px;
-                                font-weight: 600;
-                                horizontal-alignment: center;
-                            }
-                            Text {
-                                text: "Launch Minecraft (Lunar / Badlion / Vanilla / Forge) — the list refreshes automatically.";
-                                color: Palette.text-muted;
-                                font-size: 11px;
-                                horizontal-alignment: center;
-                                wrap: word-wrap;
-                            }
-                        }
-                    }
-
-                    if processes.length > 0: VerticalLayout {
-                        spacing: 10px;
-                        for proc[i] in processes: ProcessCard {
-                            data: proc;
-                            clicked => { root.toggle-row(i); }
-                            uninject-clicked => { root.uninject-row(i); }
-                            right-clicked => { root.show-context-menu(i); }
-                        }
-                    }
-
-                    Rectangle { height: 4px; }
-
-                    VerticalLayout {
-                        vertical-stretch: 1;
-                        spacing: 8px;
-
-                        HorizontalLayout {
-                            padding-top: 10px;
-                            padding-bottom: 2px;
-                            Text {
-                                text: "ANNOUNCEMENTS";
-                                color: Palette.text;
-                                font-size: 12px;
-                                font-weight: 600;
-                                horizontal-stretch: 1;
-                            }
-                        }
-
-                        Rectangle {
-                            border-radius: 10px;
-                            background: Palette.card;
-                            border-width: 1px;
+                    shown: root.active-page == 0;
+                    HorizontalLayout {
+                        width: parent.width;
+                        height: parent.height;
+                        padding-left: 28px;
+                        padding-right: 28px;
+                        padding-top: 6px;
+                        padding-bottom: 14px;
+                        spacing: 20px;
+        
+                        if root.processes.length == 0: Rectangle {
+                            horizontal-stretch: 1;
+                            background: Palette.surface;
+                            border-radius: 18px;
+                            border-width: Palette.dark ? 1px : 0px;
                             border-color: Palette.border;
-
-                            ScrollView {
-                                VerticalLayout {
-                                    padding-top: 14px;
-                                    padding-bottom: 14px;
-                                    spacing: 0;
-                                    
-                                    if announcements.length == 0: VerticalLayout {
-                                        padding: 16px;
-                                        spacing: 6px;
-                                        Text {
-                                            text: "Welcome to OVson!";
-                                            color: Palette.text;
-                                            font-weight: 700;
-                                            font-size: 14px;
+                            VerticalLayout {
+                                padding: 28px;
+                                spacing: 8px;
+                                alignment: center;
+                                Text {
+                                    text: "No Minecraft window yet";
+                                    color: Palette.text;
+                                    font-size: 22px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: "Start Lunar, Badlion, Forge or vanilla. It shows up here on its own.";
+                                    color: Palette.text-muted;
+                                    font-size: 13px;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+        
+                        if root.processes.length > 0: HeroCard {
+                            horizontal-stretch: 1;
+                            data: root.hero;
+                            session: root.session;
+                            head: root.session-head;
+                            has-head: root.session-has-head;
+                            phase: root.phase;
+                            auto-inject: root.setting-auto-inject;
+                            inject => {
+                                root.focus-row(root.hero-index);
+                                root.inject-clicked();
+                            }
+                            uninject => { root.uninject-row(root.hero-index); }
+                            context-menu => { root.show-context-menu(root.hero-index); }
+                            enable-auto-inject => {
+                                root.setting-auto-inject = true;
+                                root.settings-changed();
+                            }
+                        }
+        
+                        VerticalLayout {
+                            width: 270px;
+                            spacing: 10px;
+        
+                            Text {
+                                text: "Windows";
+                                color: Palette.text-muted;
+                                font-size: 13px;
+                                font-weight: 600;
+                            }
+                            Rectangle {
+                                height: 3 * 52px + 2 * 8px;
+                                clip: true;
+                                SmoothScroll {
+                                    x: 0; y: 0;
+                                    width: parent.width;
+                                    height: parent.height;
+                                    VerticalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+                                        for proc[i] in root.processes: MiniRow {
+                                            data: proc;
+                                            current: i == root.hero-index;
+                                            clicked => { root.focus-row(i); }
+                                            context-menu => { root.show-context-menu(i); }
                                         }
-                                        Text {
-                                            text: "Updates and news will be displayed here soon. Stay tuned for new features and improvements!";
+                                        if root.processes.length == 0: Text {
+                                            text: "None open yet.";
                                             color: Palette.text-muted;
                                             font-size: 12px;
-                                            wrap: word-wrap;
                                         }
                                     }
-                                    
-                                    for ann[i] in announcements: VerticalLayout {
-                                        padding: 6px;
-                                        padding-left: 12px;
-                                        padding-right: 12px;
-                                        
-                                        if ann.block-type == "text": Text {
-                                            text: ann.content;
+                                }
+                            }
+        
+                            Rectangle {
+                                vertical-stretch: 1;
+                                min-height: 96px;
+                                border-radius: 14px;
+                                background: Palette.surface;
+                                border-width: Palette.dark ? 1px : 0px;
+                                border-color: Palette.border;
+                                clip: true;
+        
+                                SmoothScroll {
+                                    x: 0; y: 0;
+                                    width: parent.width;
+                                    height: parent.height;
+                                    VerticalLayout {
+                                        padding: 14px;
+                                        spacing: 6px;
+                                        Text {
+                                            text: "Announcements";
+                                            color: Palette.text-muted;
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                        }
+                                        if root.announcements.length == 0: Text {
+                                            text: "Nothing new right now.";
                                             color: Palette.text-dim;
                                             font-size: 13px;
                                             wrap: word-wrap;
                                         }
-                                        if ann.block-type == "h1": Text {
-                                            text: ann.content;
-                                            color: Palette.text;
-                                            font-size: 16px;
-                                            font-weight: 700;
-                                            wrap: word-wrap;
-                                            padding-bottom: 4px;
-                                        }
-                                        if ann.block-type == "h2": Text {
-                                            text: ann.content;
-                                            color: Palette.text;
-                                            font-size: 14px;
-                                            font-weight: 600;
-                                            wrap: word-wrap;
-                                            padding-bottom: 2px;
-                                        }
-                                        if ann.block-type == "image": Image {
-                                            source: ann.img;
-                                            image-fit: contain;
-                                            horizontal-alignment: left;
-                                        }
-                                        if ann.block-type == "link": HorizontalLayout {
-                                            alignment: start;
-                                            TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => { root.open-link(ann.url); }
-                                                VerticalLayout {
-                                                    spacing: 1px;
-                                                    alignment: start;
+                                        for ann in root.announcements: VerticalLayout {
+                                            if ann.block-type == "h1": Text {
+                                                text: ann.content;
+                                                color: Palette.text;
+                                                font-size: 14px;
+                                                font-weight: 700;
+                                                wrap: word-wrap;
+                                            }
+                                            if ann.block-type == "h2": Text {
+                                                text: ann.content;
+                                                color: Palette.text;
+                                                font-size: 13px;
+                                                font-weight: 700;
+                                                wrap: word-wrap;
+                                            }
+                                            if ann.block-type == "text": Text {
+                                                text: ann.content;
+                                                color: Palette.text-dim;
+                                                font-size: 13px;
+                                                wrap: word-wrap;
+                                            }
+                                            if ann.block-type == "image": Image {
+                                                source: ann.img;
+                                                image-fit: contain;
+                                                horizontal-alignment: left;
+                                            }
+                                            if ann.block-type == "link": HorizontalLayout {
+                                                alignment: start;
+                                                TouchArea {
+                                                    mouse-cursor: MouseCursor.pointer;
+                                                    clicked => { root.open-link(ann.url); }
                                                     Text {
                                                         text: ann.content;
-                                                        color: #3b82f6;
+                                                        color: Palette.link;
                                                         font-size: 13px;
-                                                    }
-                                                    Rectangle {
-                                                        height: 1px;
-                                                        background: #3b82f6;
+                                                        font-weight: 600;
                                                     }
                                                 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+        
+                            Rectangle {
+                                height: 96px;
+                                border-radius: 14px;
+                                background: Palette.surface;
+                                border-width: Palette.dark ? 1px : 0px;
+                                border-color: Palette.border;
+                                clip: true;
+        
+                                VerticalLayout {
+                                    padding: 12px;
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    spacing: 4px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text {
+                                            text: "v" + root.build-version;
+                                            color: Palette.text;
+                                            font-size: 15px;
+                                            font-weight: 800;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: root.update-summary == 1 ? "up to date"
+                                                : root.update-summary == 2 ? root.update-version + " available"
+                                                : root.update-summary == 3 ? "update check failed"
+                                                : root.setting-auto-check-updates ? "checking…"
+                                                                           : "update check off";
+                                            color: root.update-summary == 2 ? Palette.link : Palette.text-muted;
+                                            font-size: 12px;
+                                            font-weight: root.update-summary == 2 ? 700 : 500;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    Text {
+                                        vertical-stretch: 1;
+                                        text: root.release-notes != "" ? root.release-notes
+                                            : "Release notes show up here after the update check.";
+                                        color: Palette.text-muted;
+                                        font-size: 12px;
+                                        wrap: no-wrap;
+                                        overflow: elide;
+                                    }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        Rectangle {
+                                            width: notes-link.preferred-width;
+                                            height: notes-link.preferred-height;
+                                            notes-touch := TouchArea {
+                                                clicked => { root.view-changelog(); }
+                                                mouse-cursor: MouseCursor.pointer;
+                                            }
+                                            notes-link := Text {
+                                                text: "All changes";
+                                                color: Palette.link;
+                                                font-size: 13px;
+                                                font-weight: notes-touch.has-hover ? 700 : 600;
                                             }
                                         }
                                     }
@@ -1381,255 +2086,205 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
-            }
-
-            if active-page == 0: HorizontalLayout {
-                padding: 16px;
-                alignment: center;
-                PrimaryButton {
-                    label: phase == 3                ? "INJECTING…"
-                         : phase == 4                ? "DONE"
-                         : processes.length == 0     ? "WAITING FOR MINECRAFT"
-                         : selected-count == 0       ? "SELECT AN INSTANCE"
-                         : selected-count == 1       ? "INJECT"
-                                                     : "INJECT \{selected-count} INSTANCES";
-                    enabled: phase == 2 && selected-count > 0;
-                    clicked => { root.inject-clicked(); }
+                PageFrame {
+                    width: parent.width;
+                    height: parent.height;
+                    shown: root.active-page == 3;
+                    LogsPage {
+                        width: parent.width;
+                        height: parent.height;
+                        lines: root.log-lines;
+                        log-path: root.log-path;
+                        revision: root.log-revision;
+                        open-log-folder => { root.open-log-folder(); }
+                        clear-log => { root.clear-log(); }
+                    }
                 }
-            }
-
-            Rectangle {
-                height: 1px;
-                background: Palette.border;
-            }
-
-            Rectangle {
-                height: phase >= 2 && dump-count > 0 ? 40px : 0px;
-                opacity: phase >= 2 && dump-count > 0 ? 1.0 : 0.0;
-                animate height, opacity { duration: 350ms; easing: ease-in-out; }
-                clip: true;
-                background: #2a1f12;
-                border-color: #c08440;
-                border-width: 1px;
-                border-radius: 8px;
-
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 6px;
-                    spacing: 10px;
-                    alignment: center;
-
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        alignment: center;
-                        Text {
-                            text: dump-count == 1
-                                ? "1 crash dump from a previous session is waiting."
-                                : dump-count + " crash dumps from previous sessions are waiting.";
-                            color: #f4d4a8;
-                            font-size: 12px;
-                            font-weight: 600;
-                            overflow: elide;
-                        }
+                PageFrame {
+                    width: parent.width;
+                    height: parent.height;
+                    shown: root.active-page == 1;
+                    SettingsPage {
+                        width: parent.width;
+                        height: parent.height;
+                        auto-inject        <=> root.setting-auto-inject;
+                        start-with-windows <=> root.setting-start-with-windows;
+                        minimize-to-tray   <=> root.setting-minimize-to-tray;
+                        auto-check-updates <=> root.setting-auto-check-updates;
+                        dll-slot           <=> root.setting-dll-slot;
+                        custom-dll-path:        root.setting-custom-dll-path;
+                        lunar-log-path          <=> root.setting-lunar-log-path;
+                        badlion-log-path        <=> root.setting-badlion-log-path;
+                        legacy-badlion-log-path <=> root.setting-legacy-badlion-log-path;
+                        theme              <=> root.setting-theme;
+                        settings-changed => { root.settings-changed(); }
+                        pick-custom-dll => { root.pick-custom-dll(); }
+                        pick-lunar-log-path => { root.pick-lunar-log-path(); }
+                        pick-badlion-log-path => { root.pick-badlion-log-path(); }
+                        pick-legacy-badlion-log-path => { root.pick-legacy-badlion-log-path(); }
                     }
-                    Rectangle {
-                        width: 96px; height: 28px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 6px;
-                        background: open-touch.has-hover
-                                    ? Palette.card-hover : transparent;
-                        border-width: 1px;
-                        border-color: #c08440;
-                        open-touch := TouchArea {
-                            clicked => { root.open-dumps-folder(); }
-                            mouse-cursor: MouseCursor.pointer;
-                        }
-                        Text {
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            text: "View";
-                            color: #f4d4a8;
-                            font-weight: 600;
-                            font-size: 10px;
-                        }
+                }
+                PageFrame {
+                    width: parent.width;
+                    height: parent.height;
+                    shown: root.active-page == 2;
+                    AboutPage {
+                        width: parent.width;
+                        height: parent.height;
+                        build-version: root.build-version;
+                        open-github => { root.open-github(); }
                     }
-                    Rectangle {
-                        width: 96px; height: 28px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 6px;
-                        background: report-touch.has-hover
-                                    ? #c08440 : transparent;
-                        border-width: 1px;
-                        border-color: #c08440;
-                        animate background { duration: 130ms; }
-                        report-touch := TouchArea {
-                            clicked => { root.show-report-modal = true; }
-                            mouse-cursor: MouseCursor.pointer;
-                        }
-                        Text {
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            text: "Report…";
-                            color: report-touch.has-hover
-                                   ? Palette.bg : #f4d4a8;
-                            font-weight: 700;
-                            font-size: 10px;
-                        }
+                }
+                PageFrame {
+                    width: parent.width;
+                    height: parent.height;
+                    shown: root.active-page == 4;
+                    PluginsPage {
+                        width: parent.width;
+                        height: parent.height;
+                        plugins: root.plugins;
+                        note: root.plugins-note;
+                        toggle-plugin(i) => { root.toggle-plugin(i); }
+                        add-plugin => { root.add-plugin(); }
+                        open-folder => { root.open-plugins-folder(); }
+                        refresh => { root.refresh-plugins(); }
                     }
-                    Rectangle {
-                        width: 28px; height: 28px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 6px;
-                        background: dismiss-touch.has-hover
-                                    ? Palette.card-hover : transparent;
-                        dismiss-touch := TouchArea {
-                            clicked => { root.dismiss-crash-dumps(); }
-                            mouse-cursor: MouseCursor.pointer;
-                        }
-                        Image {
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            width: 10px;
-                            height: 10px;
-                            colorize: dismiss-touch.has-hover ? Palette.text : Palette.text-dim;
-                            source: @image-url("close.svg");
-                            animate colorize { duration: 140ms; }
-                        }
+                }
+                PageFrame {
+                    width: parent.width;
+                    height: parent.height;
+                    shown: root.active-page == 5;
+                    DiagnosticsPage {
+                        width: parent.width;
+                        height: parent.height;
+                        items: root.diag-items;
+                        summary: root.diag-summary;
+                        run => { root.run-diagnostics(); }
+                        copy-report => { root.copy-diagnostics(); }
                     }
                 }
             }
 
             Rectangle {
-                height: phase >= 2 && update-state >= 1 && update-state <= 6 ? 40px : 0px;
-                opacity: phase >= 2 && update-state >= 1 && update-state <= 6 ? 1.0 : 0.0;
+                height: root.phase >= 2 && root.dump-count > 0 ? 44px : 0px;
+                opacity: root.phase >= 2 && root.dump-count > 0 ? 1.0 : 0.0;
                 animate height, opacity { duration: 350ms; easing: ease-in-out; }
                 clip: true;
-                background: update-state == 2 ? #0e2418
-                          : update-state == 6 ? #2a1414
-                          : update-state == 1 ? #142030
-                                              : #14272f;
-                animate background { duration: 250ms; easing: ease-out; }
-                border-color: update-state == 2 ? Palette.success
-                            : update-state == 6 ? Palette.error-c
-                            : update-state == 1 ? #5a8bd0
-                                                : Palette.accent;
-                animate border-color { duration: 250ms; easing: ease-out; }
-                border-width: 1px;
-                border-radius: 8px;
 
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 6px;
-                    spacing: 10px;
-                    alignment: center;
+                Rectangle {
+                    x: 28px;
+                    width: parent.width - 56px;
+                    height: 40px;
+                    background: Palette.warn-bg;
+                    border-color: Palette.warn-border;
+                    border-width: 1px;
+                    border-radius: 10px;
 
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        alignment: center;
-                        spacing: 2px;
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 6px;
+                        spacing: 8px;
                         Text {
-                            text: update-state == 1 ? "Checking for updates…"
-                                : update-state == 2 ? "You are using the latest version!"
-                                : update-state == 3 ? "Update available: " + update-version
-                                : update-state == 4 ? "Downloading " + update-version + "…"
-                                : update-state == 5 ? "Update ready to install"
-                                : update-state == 6 ? update-status
-                                                    : "";
-                            color: update-state == 2 ? Palette.success
-                                 : update-state == 6 ? Palette.error-c
-                                                     : Palette.text;
+                            horizontal-stretch: 1;
+                            text: root.dump-count == 1
+                                ? "1 crash dump from an earlier session."
+                                : root.dump-count + " crash dumps from earlier sessions.";
+                            color: Palette.warn-text;
                             font-size: 12px;
                             font-weight: 600;
+                            vertical-alignment: center;
                             overflow: elide;
                         }
-                        if update-state == 4 && update-progress < 100: Rectangle {
-                            height: 3px;
-                            border-radius: 1.5px;
-                            background: #2a3550;
-                            Rectangle {
-                                x: 0; y: 0;
-                                width: parent.width * update-progress / 100;
-                                height: parent.height;
-                                background: Palette.accent;
+                        VerticalLayout { alignment: center; SmallButton { label: "View"; clicked => { root.open-dumps-folder(); } } }
+                        VerticalLayout { alignment: center; SmallButton { label: "Report…"; strong: true; clicked => { root.show-report-modal = true; } } }
+                        VerticalLayout {
+                            alignment: center;
+                            WindowButton { is-close: true; clicked => { root.dismiss-crash-dumps(); } }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: root.phase >= 2 && root.update-state >= 3 && root.update-state <= 6 ? 44px : 0px;
+                opacity: root.phase >= 2 && root.update-state >= 3 && root.update-state <= 6 ? 1.0 : 0.0;
+                animate height, opacity { duration: 350ms; easing: ease-in-out; }
+                clip: true;
+
+                Rectangle {
+                    x: 28px;
+                    width: parent.width - 56px;
+                    height: 40px;
+                    background: root.update-state == 6 ? Palette.error-bg : Palette.info-bg;
+                    border-color: root.update-state == 6 ? Palette.error-c : Palette.info-border;
+                    border-width: 1px;
+                    border-radius: 10px;
+
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 6px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 3px;
+                            Text {
+                                text: root.update-state == 3 ? "Version " + root.update-version + " is available."
+                                    : root.update-state == 4 ? "Downloading " + root.update-version + "…  \{root.update-progress}%"
+                                    : root.update-state == 5 ? root.update-version + " is ready. It installs when you close OVson."
+                                    : root.update-state == 6 ? root.update-status
+                                                             : "";
+                                color: root.update-state == 6 ? Palette.error-c : Palette.text;
+                                font-size: 12px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            if root.update-state == 4 && root.update-progress < 100: Rectangle {
+                                height: 3px;
                                 border-radius: 1.5px;
-                                animate width { duration: 200ms; easing: ease-out; }
+                                background: Palette.surface-3;
+                                Rectangle {
+                                    x: 0; y: 0;
+                                    width: parent.width * root.update-progress / 100;
+                                    height: parent.height;
+                                    background: Palette.ink;
+                                    border-radius: 1.5px;
+                                    animate width { duration: 200ms; easing: ease-out; }
+                                }
                             }
                         }
-                    }
-
-                    if update-state == 3: Rectangle {
-                        width: 96px;
-                        height: 28px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 6px;
-                        background: changelog-touch.has-hover
-                                    ? Palette.card-hover
-                                    : transparent;
-                        border-width: 1px;
-                        border-color: Palette.border-hover;
-                        animate background { duration: 130ms; easing: ease-out; }
-
-                        changelog-touch := TouchArea {
-                            clicked => { root.view-changelog(); }
-                            mouse-cursor: MouseCursor.pointer;
+                        if root.update-state == 3: VerticalLayout {
+                            alignment: center;
+                            SmallButton { label: "What's new"; clicked => { root.view-changelog(); } }
                         }
-                        Text {
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            text: "View Changes";
-                            color: Palette.text-dim;
-                            font-weight: 600;
-                            font-size: 10px;
-                        }
-                    }
-
-                    if update-state == 3 || update-state == 4 || update-state == 5: Rectangle {
-                        width: 96px;
-                        height: 28px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 6px;
-                        background: install-touch.pressed   ? Palette.accent-dim
-                                  : install-touch.has-hover ? #ffffff
-                                  : update-state == 4       ? #2a3550
-                                                            : #cbd5e1;
-                        animate background { duration: 130ms; easing: ease-out; }
-                        opacity: update-state == 4 ? 0.6 : 1.0;
-
-                        install-touch := TouchArea {
-                            enabled: update-state != 4;
-                            clicked => { root.install-update(); }
-                            mouse-cursor: update-state == 4
-                                          ? MouseCursor.default
-                                          : MouseCursor.pointer;
-                        }
-                        Text {
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            text: update-state == 5 ? "RESTART"
-                                : update-state == 4 ? "…"
-                                                    : "INSTALL";
-                            color: update-state == 4 ? Palette.text-dim
-                                                     : Palette.bg;
-                            font-weight: 700;
-                            font-size: 11px;
+                        if root.update-state == 3 || root.update-state == 5 || root.update-state == 6: VerticalLayout {
+                            alignment: center;
+                            SmallButton {
+                                label: root.update-state == 5 ? "Restart now"
+                                     : root.update-state == 6 ? "Retry"
+                                                              : "Download";
+                                strong: true;
+                                clicked => { root.install-update(); }
+                            }
                         }
                     }
                 }
             }
 
             HorizontalLayout {
-                padding-left: 28px;
-                padding-right: 28px;
-                padding-top: 14px;
-                padding-bottom: 18px;
+                padding-left: 30px;
+                padding-right: 30px;
+                padding-top: 4px;
+                padding-bottom: 14px;
                 Text {
-                    text: status-text;
-                    color: phase == 4 ? Palette.success
-                         : phase == 5 ? Palette.error-c
-                                      : Palette.text-dim;
-                    font-size: 12px;
-                    animate color { duration: 200ms; }
                     horizontal-stretch: 1;
+                    text: root.status-text;
+                    color: root.phase == 4 ? Palette.success
+                         : root.phase == 5 ? Palette.error-c
+                                           : Palette.text-muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    animate color { duration: 200ms; }
                 }
             }
         }
@@ -1643,22 +2298,18 @@ export component MainWindow inherits Window {
                 root.close-clicked();
                 return accept;
             }
-            if (event.modifiers.control && event.text == "1") {
-                root.active-page = 0; return accept;
-            }
-            if (event.modifiers.control && event.text == "2") {
-                root.active-page = 1; return accept;
-            }
-            if (event.modifiers.control && event.text == "3") {
-                root.active-page = 2; return accept;
-            }
-            if (event.modifiers.control && event.text == "4") {
-                root.active-page = 3; return accept;
-            }
+            if (event.modifiers.control && event.text == "1") { root.active-page = 0; return accept; }
+            if (event.modifiers.control && event.text == "2") { root.active-page = 1; return accept; }
+            if (event.modifiers.control && event.text == "3") { root.active-page = 2; return accept; }
+            if (event.modifiers.control && event.text == "4") { root.active-page = 3; return accept; }
+            if (event.modifiers.control && event.text == "5") { root.active-page = 4; root.refresh-plugins(); return accept; }
+            if (event.modifiers.control && event.text == "6") { root.active-page = 5; root.run-diagnostics(); return accept; }
             if (event.text == Key.Return
                 && root.active-page == 0
                 && root.phase == 2
-                && root.selected-count > 0) {
+                && root.processes.length > 0
+                && !root.hero.injected) {
+                root.focus-row(root.hero-index);
                 root.inject-clicked();
                 return accept;
             }
@@ -1673,14 +2324,14 @@ export component MainWindow inherits Window {
         height: logo-height;
         clip: false;
 
-        animate x        { duration: 850ms; easing: ease-in-out; }
-        animate y        { duration: 850ms; easing: ease-in-out; }
-        animate width    { duration: 850ms; easing: ease-in-out; }
-        animate height   { duration: 850ms; easing: ease-in-out; }
+        animate x      { duration: 850ms; easing: ease-in-out; }
+        animate y      { duration: 850ms; easing: ease-in-out; }
+        animate width  { duration: 850ms; easing: ease-in-out; }
+        animate height { duration: 850ms; easing: ease-in-out; }
 
         HorizontalLayout {
             spacing: docked ? 8px : 16px;
-            alignment: center;
+            alignment: start;
 
             Image {
                 source: @image-url("ovson_logo.png");
@@ -1688,7 +2339,6 @@ export component MainWindow inherits Window {
                 width: parent.height;
                 height: parent.height;
             }
-
             Text {
                 text: "OVson";
                 font-weight: 800;
@@ -1700,107 +2350,53 @@ export component MainWindow inherits Window {
         }
     }
 
-    if show-report-modal: Rectangle {
+    if root.show-report-modal: Rectangle {
         x: 0; y: 0; width: root.width; height: root.height;
-        background: Palette.bg.with-alpha(0.85);
-        opacity: show-report-modal ? 1.0 : 0.0;
-        animate opacity { duration: 200ms; }
+        border-radius: 16px;
+        background: Palette.bg.with-alpha(0.82);
 
         TouchArea {}
 
         Rectangle {
-            width: 440px;
-            height: 200px;
+            width: 460px;
+            height: 220px;
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
-            background: Palette.card;
-            border-radius: 12px;
+            background: Palette.surface;
+            border-radius: 18px;
             border-width: 1px;
             border-color: Palette.border;
 
             VerticalLayout {
-                padding: 24px;
-                spacing: 16px;
+                padding: 26px;
+                spacing: 12px;
 
                 Text {
                     text: "Report crash dumps";
                     color: Palette.text;
-                    font-size: 16px;
+                    font-size: 18px;
                     font-weight: 700;
                 }
-
                 Text {
-                    text: "Would you like to open a GitHub issue to report these dumps? You will need to attach the .dmp files manually.\n\nChoose 'Delete all' if you just want to clear them.";
+                    text: "Open a GitHub issue for these crashes? Attach the .dmp files from the folder that opens. Delete all just clears them.";
                     color: Palette.text-dim;
                     font-size: 13px;
                     wrap: word-wrap;
                 }
-
                 Rectangle { vertical-stretch: 1; }
-
                 HorizontalLayout {
-                    spacing: 12px;
+                    spacing: 8px;
                     alignment: end;
-
-                    Rectangle {
-                        width: 100px; height: 36px;
-                        border-radius: 8px;
-                        background: cancel-touch.has-hover ? Palette.card-hover : transparent;
-                        border-width: 1px;
-                        border-color: Palette.border-hover;
-                        cancel-touch := TouchArea {
-                            clicked => { root.show-report-modal = false; }
-                            mouse-cursor: MouseCursor.pointer;
-                        }
-                        Text {
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            text: "Cancel";
-                            color: Palette.text-dim;
-                            font-size: 13px;
-                            font-weight: 600;
-                        }
-                    }
-
-                    Rectangle {
-                        width: 100px; height: 36px;
-                        border-radius: 8px;
-                        background: delete-touch.has-hover ? #2a1414 : transparent;
-                        border-width: 1px;
-                        border-color: delete-touch.has-hover ? Palette.error-c : Palette.border-hover;
-                        delete-touch := TouchArea {
-                            clicked => { root.report-modal-no(); root.show-report-modal = false; }
-                            mouse-cursor: MouseCursor.pointer;
-                        }
-                        Text {
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            text: "Delete all";
-                            color: delete-touch.has-hover ? Palette.error-c : Palette.text-dim;
-                            font-size: 13px;
-                            font-weight: 600;
-                        }
-                    }
-
-                    Rectangle {
-                        width: 120px; height: 36px;
-                        border-radius: 8px;
-                        background: report-modal-touch.has-hover ? #ffffff : #ebecf0;
-                        report-modal-touch := TouchArea {
-                            clicked => { root.report-modal-yes(); root.show-report-modal = false; }
-                            mouse-cursor: MouseCursor.pointer;
-                        }
-                        Text {
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            text: "Report issue";
-                            color: Palette.bg;
-                            font-size: 13px;
-                            font-weight: 600;
-                        }
-                    }
+                    SmallButton { label: "Cancel"; clicked => { root.show-report-modal = false; } }
+                    SmallButton { label: "Delete all"; clicked => { root.report-modal-no(); root.show-report-modal = false; } }
+                    SmallButton { label: "Open issue"; strong: true; clicked => { root.report-modal-yes(); root.show-report-modal = false; } }
                 }
             }
         }
+    }
+
+    Rectangle {
+        x: 0; y: 0; width: root.width; height: root.height;
+        background: Math.mod(root.repaint, 2) == 1 ? #00000001 : #00000002;
     }
 }

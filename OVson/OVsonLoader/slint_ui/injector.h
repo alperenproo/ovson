@@ -14,6 +14,7 @@ std::vector<uint8_t> activeDllBytes();
 
 using ProgressFn = std::function<void(int pct, const std::wstring &stage)>;
 bool injectPid(DWORD pid, const ProgressFn &cb);
+std::wstring lastInjectError(DWORD pid);
 bool uninjectPid(DWORD pid, DWORD *lastError = nullptr);
 void requestInjectorShutdown();
 void shutdownInjector();

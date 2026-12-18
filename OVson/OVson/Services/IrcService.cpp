@@ -28,7 +28,6 @@
 #include "../Logic/StatsTracker.h"
 #include "../Logic/StatsTracker.internal.h"
 #include "../Java.h"
-#include "../Net/Http.h"
 
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "bcrypt.lib")
@@ -115,11 +114,41 @@ static int jsonInt(const Json::Value* v, const char* key, int def = 0) {
 }
 
 
-static void wipe(std::string& secret) {
-    if (!secret.empty()) SecureZeroMemory(&secret[0], secret.size());
-    secret.clear();
+static const char* kIrcSharedKey = "ovson_secure_irc_2026_salt";
+
+static std::string hmacSha256Hex(const std::string& key, const std::string& data) {
+    BCRYPT_ALG_HANDLE hAlg = nullptr;
+    BCRYPT_HASH_HANDLE hHash = nullptr;
+    std::string hex;
+    if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) != 0)
+        return hex;
+    DWORD objSize = 0, cb = 0;
+    if (BCryptGetProperty(hAlg, BCRYPT_OBJECT_LENGTH, (PBYTE)&objSize, sizeof(DWORD), &cb, 0) == 0) {
+        std::vector<BYTE> obj(objSize);
+        if (BCryptCreateHash(hAlg, &hHash, obj.data(), objSize, (PBYTE)key.data(), (ULONG)key.size(), 0) == 0) {
+            BYTE digest[32];
+            if (BCryptHashData(hHash, (PBYTE)data.data(), (ULONG)data.size(), 0) == 0 &&
+                BCryptFinishHash(hHash, digest, sizeof(digest), 0) == 0) {
+                std::ostringstream oss;
+                for (BYTE b : digest) oss << std::hex << std::setw(2) << std::setfill('0') << (int)b;
+                hex = oss.str();
+            }
+            BCryptDestroyHash(hHash);
+        }
+    }
+    BCryptCloseAlgorithmProvider(hAlg, 0);
+    return hex;
 }
 
+static std::string randomNonce() {
+    BYTE rnd[16]{};
+    BCryptGenRandom(nullptr, rnd, sizeof(rnd), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    std::ostringstream oss;
+    for (BYTE b : rnd) oss << std::hex << std::setw(2) << std::setfill('0') << (int)b;
+    return oss.str();
+}
+
+/** A no-argument String method of the Session, or "". */
 static std::string sessionString(JNIEnv* env, jobject session, jclass sessionCls,
                                  const char* mcp, const char* srg, const char* notch) {
     jmethodID m = lc->GetMethodID(sessionCls, mcp, "()Ljava/lang/String;", srg, notch);
@@ -138,54 +167,43 @@ static std::string sessionString(JNIEnv* env, jobject session, jclass sessionCls
     return out;
 }
 
-static bool joinMojangSession(const std::string& serverId, std::string& outName, std::string& outError) {
+static bool readAccount(std::string& outName, std::string& outUuid, std::string& outError) {
     JNIEnv* env = lc ? lc->getEnv() : nullptr;
     if (!env) { outError = "game not ready"; return false; }
     if (env->PushLocalFrame(32) != 0) { env->ExceptionClear(); outError = "JNI error"; return false; }
     struct PopFrame { JNIEnv* e; ~PopFrame() { e->PopLocalFrame(nullptr); } } popFrame{env};
 
-    std::string token, uuid, name;
-    {
-        jclass mcCls = lc->GetClass("net.minecraft.client.Minecraft");
-        jclass sessionCls = lc->GetClass("net.minecraft.util.Session");
-        if (!mcCls || !sessionCls) { outError = "game classes not found"; return false; }
-        jfieldID fMc = lc->GetStaticFieldID(mcCls, "theMinecraft", "Lnet/minecraft/client/Minecraft;",
-                                            "field_71432_P", "S");
-        jmethodID mSession = lc->GetMethodID(mcCls, "getSession", "()Lnet/minecraft/util/Session;",
-                                             "func_110432_I", "L");
-        jobject mc = fMc ? env->GetStaticObjectField(mcCls, fMc) : nullptr;
-        jobject session = (mc && mSession) ? env->CallObjectMethod(mc, mSession) : nullptr;
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        if (!session) { outError = "no game session"; return false; }
-        token = sessionString(env, session, sessionCls, "getToken", "func_148254_d", "d");
-        uuid = sessionString(env, session, sessionCls, "getPlayerID", "func_148255_b", "b");
-        name = sessionString(env, session, sessionCls, "getUsername", "func_111285_a", "c");
-    }
-    uuid.erase(std::remove(uuid.begin(), uuid.end(), '-'), uuid.end());
-    if (token.empty() || token == "0" || token == "FML" || uuid.size() != 32 || name.empty()) {
-        wipe(token);
-        outError = "this is not a Mojang / Microsoft account session";
-        return false;
-    }
-
-    std::string body = "{\"accessToken\":" + Json::quote(token) +
-                       ",\"selectedProfile\":" + Json::quote(uuid) +
-                       ",\"serverId\":" + Json::quote(serverId) + "}";
-    wipe(token);
-    std::string response;
-    DWORD status = 0;
-    Http::postJson("https://sessionserver.mojang.com/session/minecraft/join", body, response,
-                   &status,  true);
-    wipe(body);
-    if (status != 204 && status != 200) {
-        outError = status ? "Mojang refused the session (HTTP " + std::to_string(status) + ")"
-                          : "could not reach Mojang";
-        return false;
-    }
-    outName = name;
+    jclass mcCls = lc->GetClass("net.minecraft.client.Minecraft");
+    jclass sessionCls = lc->GetClass("net.minecraft.util.Session");
+    if (!mcCls || !sessionCls) { outError = "game classes not found"; return false; }
+    jfieldID fMc = lc->GetStaticFieldID(mcCls, "theMinecraft", "Lnet/minecraft/client/Minecraft;",
+                                        "field_71432_P", "S");
+    jmethodID mSession = lc->GetMethodID(mcCls, "getSession", "()Lnet/minecraft/util/Session;",
+                                         "func_110432_I", "L");
+    jobject mc = fMc ? env->GetStaticObjectField(mcCls, fMc) : nullptr;
+    jobject session = (mc && mSession) ? env->CallObjectMethod(mc, mSession) : nullptr;
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (!session) { outError = "no game session"; return false; }
+    outName = sessionString(env, session, sessionCls, "getUsername", "func_111285_a", "c");
+    outUuid = sessionString(env, session, sessionCls, "getPlayerID", "func_148255_b", "b");
+    if (outName.empty() || outName.size() > 20) { outError = "no account name"; return false; }
     return true;
 }
 
+/** The login packet: name, UUID, time and nonce signed with the shared key. */
+static std::string buildLogin(const std::string& name, const std::string& uuid) {
+    const long long timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    std::chrono::system_clock::now().time_since_epoch()).count();
+    const std::string nonce = randomNonce();
+    const std::string hmac = hmacSha256Hex(kIrcSharedKey,
+                                           name + ":" + uuid + ":" + std::to_string(timestamp) + ":" + nonce);
+    return "{\"type\":\"auth\",\"username\":" + Json::quote(name) + ",\"uuid\":" + Json::quote(uuid) +
+           ",\"timestamp\":" + std::to_string(timestamp) + ",\"nonce\":\"" + nonce +
+           "\",\"hmac\":\"" + hmac + "\",\"status\":\"" + (s_appearOffline.load() ? "offline" : "online") +
+           "\"}";
+}
+
+/** Sends a packet before authentication (the send queue only runs once authenticated). */
 static bool sendNow(const std::string& packet) {
     std::lock_guard<std::recursive_mutex> lock(s_handleMutex);
     if (!s_hWebSocket) return false;
@@ -193,6 +211,7 @@ static bool sendNow(const std::string& packet) {
                                 (PVOID)packet.data(), (DWORD)packet.length()) == ERROR_SUCCESS;
 }
 
+/** After a failed verification, wait before reconnecting (Mojang rate limits). */
 static std::atomic<ULONGLONG> s_authRetryAfter{0};
 static std::atomic<ULONGLONG> s_lastAuthErrorShown{0};
 
@@ -579,6 +598,7 @@ static void loadCustomRankObject(const Json::Value& obj, const std::string& keyB
     }
 }
 
+/** Every object in the document, outermost first, with the key it sits under. */
 static void walkCustomRanks(const Json::Value& v, const std::string& key) {
     if (v.is_object()) {
         loadCustomRankObject(v, key);
@@ -678,6 +698,11 @@ static void closeHandles() {
     }
 }
 
+/**
+ * Rank styling from a rank (or user) object: title (or name), color,
+ * nameColor, bold / italic / underline / strike / magic and their name*
+ * variants, format / nameFormat. Only what the object sets is changed.
+ */
 static void applyRankStyle(const Json::Value* src, std::string& title, std::string& color, std::string& nameColor) {
     if (!src) return;
     std::string t = jsonStr(src, "title");
@@ -707,6 +732,7 @@ static void applyRankStyle(const Json::Value* src, std::string& title, std::stri
     }
 }
 
+/** The custom rank set for this user, if any (it wins over the server's). */
 static bool lookupCustomRank(const std::string& user, std::string& title, std::string& color, std::string& nameColor) {
     std::lock_guard<std::mutex> lock(s_ranksMutex);
     auto it = s_customRanks.find(toLowerStr(user));
@@ -717,6 +743,7 @@ static bool lookupCustomRank(const std::string& user, std::string& title, std::s
     return true;
 }
 
+/** Custom rank, else the "rank" object of the packet. */
 static void resolveRank(const std::string& user, const Json::Value* packet,
                         std::string& title, std::string& color, std::string& nameColor) {
     if (lookupCustomRank(user, title, color, nameColor)) return;
@@ -728,6 +755,7 @@ static std::string rankPrefixOf(const std::string& title, const std::string& col
     return color + "[" + title + "] ";
 }
 
+/** Our own name, for hiding ourselves while appearing offline. */
 static std::string myLowerName() {
     std::string myName = toLowerStr(getCurrentUsername());
     if (myName.empty()) myName = toLowerStr(OVson::getRealLocalUsername(true));
@@ -746,24 +774,18 @@ static void handleIncomingPacket(const std::string& json) {
         if (type.empty()) return;
 
         if (type == "auth_challenge") {
-            const std::string serverId = jsonStr(packet, "serverId");
-            std::string name, error;
-            if (serverId.empty() || serverId.size() > 64) {
-                error = "bad challenge from the server";
-            } else if (joinMojangSession(serverId, name, error)) {
+            std::string name, uuid, error;
+            if (readAccount(name, uuid, error)) {
                 setCurrentUsername(name);
-                std::string out = "{\"type\":\"auth\",\"username\":" + Json::quote(name) +
-                                  ",\"serverId\":" + Json::quote(serverId) +
-                                  ",\"status\":\"" + (s_appearOffline.load() ? "offline" : "online") + "\"}";
-                if (!sendNow(out)) error = "could not send the login";
+                if (!sendNow(buildLogin(name, uuid))) error = "could not send the login";
             }
             if (!error.empty()) {
-                Logger::error("[IrcService] Account verification failed: %s", error.c_str());
+                Logger::error("[IrcService] Login failed: %s", error.c_str());
                 s_authRetryAfter.store(GetTickCount64() + 60000);
                 const ULONGLONG now = GetTickCount64();
                 if (now - s_lastAuthErrorShown.load() > 10ULL * 60 * 1000) {
                     s_lastAuthErrorShown.store(now);
-                    printToChat("\xC2\xA7" "c[IRC] Could not verify your Minecraft account: " + error);
+                    printToChat("\xC2\xA7" "c[IRC] Could not log in: " + error);
                 }
                 closeHandles();
             }
@@ -917,7 +939,7 @@ static void senderLoop(uint64_t myGen) {
             {
                 std::unique_lock<std::mutex> lock(s_sendMutex);
                 s_sendCv.wait_for(lock, std::chrono::minutes(1), [myGen] {
-                    return !s_running.load() || s_sessionGen.load() != myGen ||
+                    return !s_running.load() || s_sessionGen.load() != myGen || 
                            (!s_sendQueue.empty() && s_connected.load());
                 });
 
@@ -1089,7 +1111,7 @@ static void workerLoop(uint64_t myGen) {
 
                 DWORD bytesRead = 0;
                 WINHTTP_WEB_SOCKET_BUFFER_TYPE bufType;
-
+                
                 HINTERNET wsHandle = nullptr;
                 {
                     std::lock_guard<std::recursive_mutex> lock(s_handleMutex);
@@ -1332,7 +1354,7 @@ void sendMessage(const std::string& text) {
         {
             std::lock_guard<std::mutex> lock(s_sendMutex);
             if (s_sendQueue.size() >= 100) {
-                s_sendQueue.pop();
+                s_sendQueue.pop(); // discard oldest if flooded
             }
             s_sendQueue.push(packet);
         }
@@ -1451,4 +1473,4 @@ void syncCustomRanks() {
     }
 }
 
-}
+} // namespace IrcService

@@ -1,0 +1,17 @@
+Embedded interface fonts
+========================
+
+The following fonts are embedded in OVson.dll (Resource.rc, IDR_FONT_*).
+All are licensed under the SIL Open Font License, Version 1.1, which allows
+bundling and redistribution with software:
+
+  Outfit-Medium.ttf            Outfit            https://github.com/Outfitio/Outfit-Fonts
+  Inter-Medium.ttf             Inter             https://github.com/rsms/inter
+  Geist-Medium.ttf             Geist             https://github.com/vercel/geist-font
+  Manrope-Medium.ttf           Manrope           https://github.com/sharanda/manrope
+  PlusJakartaSans-Medium.ttf   Plus Jakarta Sans https://github.com/tokotype/PlusJakartaSans
+
+Downloaded from Google Fonts (static Medium / 500 instances).
+
+License text: https://openfontlicense.org/open-font-license-official-text/
+

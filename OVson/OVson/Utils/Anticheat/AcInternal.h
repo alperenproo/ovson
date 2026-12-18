@@ -38,17 +38,59 @@ struct PlayerData {
   long lastBlockStartMs = 0;
   long lastSwingMs = 0;
 
-  struct Sample {
-    double x, y, z;
-    ULONGLONG t;
+  long lastProcessedTick = -1;
+  ULONGLONG lastProcessedMs = 0;
+
+  struct TickSample {
+    long tick = 0;
+    ULONGLONG ms = 0;
+    double x = 0, y = 0, z = 0;
+    float yaw = 0, pitch = 0;
+    bool onGround = false;
+    bool usingItem = false;
+    int heldItemId = 0;
   };
-  std::vector<Sample> positions;
-  void pushPosition(double x, double y, double z) {
-    Sample s{x, y, z, GetTickCount64()};
-    positions.push_back(s);
-    if (positions.size() > 20)
-      positions.erase(positions.begin());
+  std::vector<TickSample> history;
+  static constexpr size_t kHistory = 40;
+  void pushSample(const TickSample &s) {
+    history.push_back(s);
+    if (history.size() > kHistory)
+      history.erase(history.begin());
   }
+  const TickSample *sampleAgo(size_t back) const {
+    return back < history.size() ? &history[history.size() - 1 - back] : nullptr;
+  }
+
+  int potionColor = 0;
+  bool potionSpeed = false, potionJump = false, potionUnknown = false;
+  long lastHurtTick = -100000;
+  long lastTeleportTick = -100000;
+  int useItemStreak = 0;
+
+  bool airBelowValid = false;
+  int airBelowX = 0, airBelowY = 0, airBelowZ = 0;
+  long airBelowTick = 0;
+  long lastPlaceTick = -100000;
+
+  int lastSwingInt = -1;
+  bool lastSwingAny = false;
+
+  struct EaglePending {
+    bool active = false;
+    long start = 0, end = 0;
+    int dur = 0;
+    bool backwards = false, lookingDown = false, holdingBlock = false, consistent = false;
+    int fastSamples = 0;
+    double moved = 0.0, angle = 0.0;
+    std::string hist;
+  };
+  EaglePending eaglePending;
+
+  struct PendingHit {
+    ULONGLONG atMs;
+    double distance;
+  };
+  std::vector<PendingHit> pendingBlockHits;
 
   struct Swing {
     long ms;
@@ -113,6 +155,12 @@ Check *makeScaffold();
 } // namespace Checks
 
 void flag(PlayerData &p, Check *check, const std::string &info, double vl);
+
+struct PotionGuess {
+  bool speed = false, jump = false, unknown = false;
+  const char *what = "none";
+};
+PotionGuess classifyPotionColor(int color);
 void tickFromRenderThread();
 void debugLog(const char *fmt, ...);
 void abLog(const char *fmt, ...);

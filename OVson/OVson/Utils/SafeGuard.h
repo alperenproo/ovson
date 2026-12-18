@@ -2,6 +2,7 @@
 #include "CrashDump.h"
 #include "Logger.h"
 #include <Windows.h>
+#include <atomic>
 #include <eh.h>
 #include <exception>
 #include <stdexcept>
@@ -123,22 +124,57 @@ inline void logFault(const char *site, const SehException &e) {
   }
 }
 
+inline bool &jvmThreadFaulted() {
+  static thread_local bool s_faulted = false;
+  return s_faulted;
+}
+
+inline std::atomic<bool> &jvmGlobalFaulted() {
+  static std::atomic<bool> s_globalFaulted{false};
+  return s_globalFaulted;
+}
+
+inline bool isJvmModuleAddress(const void *address) {
+  if (address == nullptr)
+    return false;
+  HMODULE jvmModule = GetModuleHandleW(L"jvm.dll");
+  if (jvmModule == nullptr)
+    return false;
+  HMODULE addrModule = nullptr;
+  if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                              GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                          reinterpret_cast<LPCSTR>(address), &addrModule)) {
+    return false;
+  }
+  return addrModule == jvmModule;
+}
+
 template <typename Fn> inline void run(const char *site, Fn &&body) {
   static LogThrottle throttle;
   static int faults = 0;
   static bool retired = false;
-  if (retired)
+  if (retired || jvmThreadFaulted() ||
+      jvmGlobalFaulted().load(std::memory_order_relaxed))
     return;
   try {
     body();
   } catch (const SehException &e) {
     if (throttle.shouldLog())
       logFault(site, e);
-    CrashDump::writeOnce("seh");
-    if (++faults >= 3) {
+    if (isJvmModuleAddress(e.address)) {
+      jvmThreadFaulted() = true;
+      jvmGlobalFaulted().store(true, std::memory_order_relaxed);
       retired = true;
-      Logger::error("[SafeGuard] %s retired after %d native faults", site,
-                    faults);
+      Logger::error("[SafeGuard] %s faulted inside jvm.dll; disabling OVson "
+                    "JNI hooks to prevent HotSpot safepoint deadlock",
+                    site);
+    } else {
+      CrashDump::writeOnce("seh");
+      if (++faults >= 3) {
+        retired = true;
+        Logger::error("[SafeGuard] %s retired after %d native faults", site,
+                      faults);
+      }
     }
   } catch (const std::exception &e) {
     if (throttle.shouldLog())
@@ -155,18 +191,28 @@ inline T runOr(const char *site, T defaultValue, Fn &&body) {
   static LogThrottle throttle;
   static int faults = 0;
   static bool retired = false;
-  if (retired)
+  if (retired || jvmThreadFaulted() ||
+      jvmGlobalFaulted().load(std::memory_order_relaxed))
     return defaultValue;
   try {
     return body();
   } catch (const SehException &e) {
     if (throttle.shouldLog())
       logFault(site, e);
-    CrashDump::writeOnce("seh");
-    if (++faults >= 3) {
+    if (isJvmModuleAddress(e.address)) {
+      jvmThreadFaulted() = true;
+      jvmGlobalFaulted().store(true, std::memory_order_relaxed);
       retired = true;
-      Logger::error("[SafeGuard] %s retired after %d native faults", site,
-                    faults);
+      Logger::error("[SafeGuard] %s faulted inside jvm.dll; disabling OVson "
+                    "JNI hooks to prevent HotSpot safepoint deadlock",
+                    site);
+    } else {
+      CrashDump::writeOnce("seh");
+      if (++faults >= 3) {
+        retired = true;
+        Logger::error("[SafeGuard] %s retired after %d native faults", site,
+                      faults);
+      }
     }
   } catch (const std::exception &e) {
     if (throttle.shouldLog())

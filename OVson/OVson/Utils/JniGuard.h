@@ -30,6 +30,7 @@ public:
   ~JniLocalFrame() {
     if (m_active && m_env) m_env->PopLocalFrame(nullptr);
   }
+  bool isActive() const { return m_active; }
   JniLocalFrame(const JniLocalFrame &) = delete;
   JniLocalFrame &operator=(const JniLocalFrame &) = delete;
 

@@ -2,6 +2,8 @@
 #define WIN32_LEAN_AND_MEAN
 
 #include "../../Chat/ChatSDK.h"
+#include "../../Logic/TabNames.h"
+#include "../../Logic/TeamColors.h"
 #include "../../Config/Config.h"
 #include "../../Java.h"
 #include "../../Logic/StatsTracker.h"
@@ -9,6 +11,7 @@
 #include "../Logger.h"
 #include "../SafeGuard.h"
 #include "AcInternal.h"
+#include "../Remap.h"
 #include "Anticheat.h"
 #include "../../Plugins/EventDispatcher.h"
 #include "../../Services/KhadowService.h"
@@ -196,6 +199,14 @@ struct JCache {
   jmethodID m_isGetItem = nullptr;
   jclass itemCls = nullptr;
   jmethodID m_itemGetIdStatic = nullptr;
+  jfieldID f_serverPosX = nullptr, f_serverPosY = nullptr, f_serverPosZ = nullptr;
+  jmethodID m_getWatchableObjectInt = nullptr;
+  jclass blockPosCls = nullptr;  // global
+  jmethodID m_blockPosInit = nullptr;
+  jmethodID m_getBlockState = nullptr;
+  jmethodID m_stateGetBlock = nullptr;
+  jclass blockCls = nullptr;  // global
+  jmethodID m_getIdFromBlock = nullptr;
 
   static constexpr int kMaxSwingCandidates = 8;
   jfieldID swingCandidates[kMaxSwingCandidates] = {};
@@ -276,12 +287,14 @@ static void ensureJni(JNIEnv *env) {
   jclass world = lc->GetClass("net.minecraft.client.multiplayer.WorldClient");
   if (world) {
     g_jc.worldCls = (jclass)env->NewGlobalRef(world);
+    g_jc.f_playerEntities = lc->GetFieldID(g_jc.worldCls, "playerEntities",
+                                           "Ljava/util/List;", "field_73010_i");
+    if (env->ExceptionCheck()) env->ExceptionClear();
     const char *peCandidates[] = {
         "playerEntities", "field_73010_i",
         "j", "k", "l", "i", "h", "m", "n", "g", "f", nullptr};
     for (int i = 0; peCandidates[i] && !g_jc.f_playerEntities; i++) {
-      g_jc.f_playerEntities = env->GetFieldID(
-          g_jc.worldCls, peCandidates[i], "Ljava/util/List;");
+      g_jc.f_playerEntities = Remap::fieldID(env, g_jc.worldCls, peCandidates[i], "Ljava/util/List;");
       if (env->ExceptionCheck()) env->ExceptionClear();
     }
     if (lc->jvmti) {
@@ -300,8 +313,7 @@ static void ensureJni(JNIEnv *env) {
                        "depth=%d", fName ? fName : "?", depth);
               if (fName &&
                   g_worldListCandidateCount < kMaxListCandidates) {
-                jfieldID candId = env->GetFieldID(
-                    g_jc.worldCls, fName, "Ljava/util/List;");
+                jfieldID candId = Remap::fieldID(env, g_jc.worldCls, fName, "Ljava/util/List;");
                 if (env->ExceptionCheck()) env->ExceptionClear();
                 if (candId) {
                   bool dup = false;
@@ -343,6 +355,7 @@ static void ensureJni(JNIEnv *env) {
   auto tryFind = [&](const char *name) -> jclass {
     if (env->ExceptionCheck())
       env->ExceptionClear();
+    if (Remap::active()) return (jclass)nullptr;
     jclass c = env->FindClass(name);
     if (env->ExceptionCheck()) {
       env->ExceptionClear();
@@ -375,8 +388,7 @@ static void ensureJni(JNIEnv *env) {
         "u", "x", "C", "D", "E", "F", nullptr};
     for (int i = 0; fNotchCandidates[i] &&
          g_rotProbeCount < kMaxRotCandidates; i++) {
-      jfieldID fid_ = env->GetFieldID(g_jc.entityCls,
-                                      fNotchCandidates[i], "F");
+      jfieldID fid_ = Remap::fieldID(env, g_jc.entityCls, fNotchCandidates[i], "F");
       if (env->ExceptionCheck()) env->ExceptionClear();
       if (!fid_) continue;
       bool dup = false;
@@ -456,20 +468,25 @@ static void ensureJni(JNIEnv *env) {
           mid(g_jc.entityCls, "isRiding", "func_70026_G", "av", "()Z");
     }
 
+    g_jc.m_getEntityId = lc->GetMethodID(g_jc.entityCls, "getEntityId", "()I", "func_145782_y");
+    if (env->ExceptionCheck()) env->ExceptionClear();
     const char *eidNames[] = {
         "getEntityId", "func_145782_y",
         "S", "F", "aa", "ab", "ac", "ad", "ae", "af", "ag", nullptr};
     for (int i = 0; eidNames[i] && !g_jc.m_getEntityId; i++) {
       g_jc.m_getEntityId =
-          env->GetMethodID(g_jc.entityCls, eidNames[i], "()I");
+          Remap::methodID(env, g_jc.entityCls, eidNames[i], "()I");
       if (env->ExceptionCheck()) env->ExceptionClear();
     }
 
+    g_jc.m_getName = lc->GetMethodID(g_jc.entityCls, "getName", "()Ljava/lang/String;",
+                                     "func_70005_c_");
+    if (env->ExceptionCheck()) env->ExceptionClear();
     const char *nameMethods[] = {
         "getName", "func_70005_c_",
         "h_", "e_", "f_", "g_", "i_", "j_", "k_", nullptr};
     for (int i = 0; nameMethods[i] && !g_jc.m_getName; i++) {
-      g_jc.m_getName = env->GetMethodID(g_jc.entityCls, nameMethods[i],
+      g_jc.m_getName = Remap::methodID(env, g_jc.entityCls, nameMethods[i],
                                         "()Ljava/lang/String;");
       if (env->ExceptionCheck()) env->ExceptionClear();
     }
@@ -514,12 +531,17 @@ static void ensureJni(JNIEnv *env) {
   if (ep) {
     g_jc.epCls = (jclass)env->NewGlobalRef(ep);
 
+    if (jfieldID named = fid(g_jc.epCls, "isSwingInProgress", "field_82175_bq", "ar", "Z")) {
+      g_jc.swingCandidates[g_jc.swingCandidateCount++] = named;
+      g_jc.f_isSwingInProgress = named;
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
     const char *siCandidates[] = {
         "ar", "aP", "i", "isSwingInProgress", "field_82175_bq",
         "ap", "aY", nullptr};
     for (int i = 0; siCandidates[i] &&
          g_jc.swingCandidateCount < g_jc.kMaxSwingCandidates; i++) {
-      jfieldID f = env->GetFieldID(g_jc.epCls, siCandidates[i], "Z");
+      jfieldID f = Remap::fieldID(env, g_jc.epCls, siCandidates[i], "Z");
       if (env->ExceptionCheck()) env->ExceptionClear();
       if (f) {
         bool dup = false;
@@ -600,7 +622,9 @@ static void ensureJni(JNIEnv *env) {
           for (int i = 0; i < fcount && g_swingProbeCount < kMaxSwingProbes; i++) {
             char *fSig = nullptr;
             lc->jvmti->GetFieldName(cur, fields[i], nullptr, &fSig, nullptr);
-            if (fSig && strcmp(fSig, "F") == 0) {
+            jint mods = 0;
+            lc->jvmti->GetFieldModifiers(cur, fields[i], &mods);
+            if (fSig && strcmp(fSig, "F") == 0 && !(mods & 0x0008)) {
               g_swingProbes[g_swingProbeCount++].id = fields[i];
             }
             if (fSig) lc->jvmti->Deallocate((unsigned char *)fSig);
@@ -625,7 +649,7 @@ static void ensureJni(JNIEnv *env) {
             char *fName = nullptr, *fSig = nullptr;
             lc->jvmti->GetFieldName(cur, fields[i], &fName, &fSig, nullptr);
             if (fSig && strcmp(fSig, "Z") == 0 && fName) {
-              jfieldID fid = env->GetFieldID(g_jc.epCls, fName, "Z");
+              jfieldID fid = Remap::fieldID(env, g_jc.epCls, fName, "Z");
               if (env->ExceptionCheck()) env->ExceptionClear();
               if (fid) {
                 bool dup = false;
@@ -664,8 +688,8 @@ static void ensureJni(JNIEnv *env) {
           for (int i = 0; i < mcount && g_methodProbeCount < kMaxMethodProbes; i++) {
             char *mName = nullptr, *mSig = nullptr;
             lc->jvmti->GetMethodName(methods[i], &mName, &mSig, nullptr);
-            if (mName && mSig && strcmp(mSig, "()Z") == 0) {
-              jmethodID mid = env->GetMethodID(g_jc.epCls, mName, "()Z");
+            if (mName && mSig && strcmp(mSig, "()Z") == 0 && !strchr(mName, '$')) {
+              jmethodID mid = Remap::methodID(env, g_jc.epCls, mName, "()Z");
               if (env->ExceptionCheck()) env->ExceptionClear();
               if (mid) {
                 bool dup = false;
@@ -711,7 +735,7 @@ static void ensureJni(JNIEnv *env) {
           "S", "F", "aa", "ab", "ac", "ad", "ae", "af", "ag", nullptr};
       for (int i = 0; eidNames[i] && !g_jc.m_getEntityId; i++) {
         g_jc.m_getEntityId =
-            env->GetMethodID(g_jc.epCls, eidNames[i], "()I");
+            Remap::methodID(env, g_jc.epCls, eidNames[i], "()I");
         if (env->ExceptionCheck()) env->ExceptionClear();
       }
     }
@@ -720,7 +744,7 @@ static void ensureJni(JNIEnv *env) {
           "getName", "func_70005_c_",
           "h_", "e_", "f_", "g_", "i_", "j_", "k_", nullptr};
       for (int i = 0; nameMethods[i] && !g_jc.m_getName; i++) {
-        g_jc.m_getName = env->GetMethodID(g_jc.epCls, nameMethods[i],
+        g_jc.m_getName = Remap::methodID(env, g_jc.epCls, nameMethods[i],
                                           "()Ljava/lang/String;");
         if (env->ExceptionCheck()) env->ExceptionClear();
       }
@@ -762,7 +786,7 @@ static void ensureJni(JNIEnv *env) {
       }
       if (cur && cur != g_jc.epCls) env->DeleteLocalRef(cur);
       if (deepestOnGround && deepestClass && !deepestName.empty()) {
-        jfieldID idFromDeepest = env->GetFieldID(deepestClass, deepestName.c_str(), "Z");
+        jfieldID idFromDeepest = Remap::fieldID(env, deepestClass, deepestName.c_str(), "Z");
         if (env->ExceptionCheck()) env->ExceptionClear();
         if (idFromDeepest && idFromDeepest != g_jc.f_onGround) {
           mapLog("f_onGround SELF-HEAL: replacing shadowed %p with "
@@ -776,13 +800,13 @@ static void ensureJni(JNIEnv *env) {
 
     g_jc.m_getHealth =
         mid(g_jc.epCls, "getHealth", "func_110143_aJ", "bn", "()F");
-    g_jc.f_hurtTime = fid(g_jc.epCls, "hurtTime", "field_70737_aN", "aW", "I");
+    g_jc.f_hurtTime = fid(g_jc.epCls, "hurtTime", "field_70737_aN", "au", "I");
     g_jc.f_ticksExisted = fid(g_jc.entityCls, "ticksExisted", "field_70173_aa", "W", "I");
     
     g_jc.f_isSneaking = fid(g_jc.epCls, "isSneaking", "field_70093_af", "bP", "Z");
     if (!g_jc.f_isSneaking) {
         if (env->ExceptionCheck()) env->ExceptionClear();
-        jclass elpCls = env->FindClass("net/minecraft/entity/EntityLivingBase");
+        jclass elpCls = (Remap::active() ? nullptr : env->FindClass("net/minecraft/entity/EntityLivingBase"));
         if (elpCls) {
             g_jc.f_isSneaking = env->GetFieldID(elpCls, "bP", "Z");
             if (env->ExceptionCheck()) env->ExceptionClear();
@@ -802,13 +826,13 @@ static void ensureJni(JNIEnv *env) {
             "aB", "bN", "bO", "bQ", "aA", "ax", "ay", nullptr};
         for (int i = 0; lunarSneakNames[i] && !g_jc.f_isSneaking; i++) {
             g_jc.f_isSneaking =
-                env->GetFieldID(g_jc.epCls, lunarSneakNames[i], "Z");
+                Remap::fieldID(env, g_jc.epCls, lunarSneakNames[i], "Z");
             if (env->ExceptionCheck()) env->ExceptionClear();
         }
         if (!g_jc.f_isSneaking && g_jc.entityCls) {
             for (int i = 0; lunarSneakNames[i] && !g_jc.f_isSneaking; i++) {
                 g_jc.f_isSneaking =
-                    env->GetFieldID(g_jc.entityCls, lunarSneakNames[i], "Z");
+                    Remap::fieldID(env, g_jc.entityCls, lunarSneakNames[i], "Z");
                 if (env->ExceptionCheck()) env->ExceptionClear();
             }
         }
@@ -821,14 +845,14 @@ static void ensureJni(JNIEnv *env) {
     }
     jclass dwCls = lc->GetClass("net.minecraft.entity.DataWatcher");
     if (dwCls) {
-        g_jc.m_getWatchableObjectByte = env->GetMethodID(dwCls, "getWatchableObjectByte", "(I)B");
+        g_jc.m_getWatchableObjectByte = Remap::methodID(env, dwCls, "getWatchableObjectByte", "(I)B");
         if (!g_jc.m_getWatchableObjectByte) {
             if (env->ExceptionCheck()) env->ExceptionClear();
-            g_jc.m_getWatchableObjectByte = env->GetMethodID(dwCls, "func_75683_a", "(I)B");
+            g_jc.m_getWatchableObjectByte = Remap::methodID(env, dwCls, "func_75683_a", "(I)B");
         }
         if (!g_jc.m_getWatchableObjectByte) {
             if (env->ExceptionCheck()) env->ExceptionClear();
-            g_jc.m_getWatchableObjectByte = env->GetMethodID(dwCls, "a", "(I)B");
+            g_jc.m_getWatchableObjectByte = Remap::methodID(env, dwCls, "a", "(I)B");
         }
     }
     if (env->ExceptionCheck()) env->ExceptionClear();
@@ -836,7 +860,7 @@ static void ensureJni(JNIEnv *env) {
     if ((!g_jc.f_dataWatcher || !g_jc.m_getWatchableObjectByte) && lc->jvmti
         && g_jc.entityCls) {
       jclass cur = g_jc.entityCls;
-      env->NewGlobalRef(cur); // hold a ref so we can walk safely (not needed, just safety)
+      env->NewGlobalRef(cur);
       int depth = 0;
       while (cur && depth < 4 && (!g_jc.f_dataWatcher || !g_jc.m_getWatchableObjectByte)) {
         jint fcount = 0; jfieldID *fields = nullptr;
@@ -847,22 +871,21 @@ static void ensureJni(JNIEnv *env) {
             if (fSig && fSig[0] == 'L') {
               size_t slen = strlen(fSig);
               bool looksLikeDw =
-                  (slen > 2 && slen < 60) && // short obfuscated or fully qualified
+                  (slen > 2 && slen < 60) &&
                   (strstr(fSig, "DataWatcher") != nullptr ||
                    strstr(fSig, "Watcher") != nullptr ||
-                   // obfuscated short class name "Lnf;" or "Lnu;" etc (length <= 5)
                    slen <= 5);
               if (looksLikeDw && fName) {
                 std::string internal(fSig + 1, slen - 2);
                 jclass cand = env->FindClass(internal.c_str());
                 if (env->ExceptionCheck()) env->ExceptionClear();
                 if (cand) {
-                  jmethodID m = env->GetMethodID(cand, "getWatchableObjectByte", "(I)B");
+                  jmethodID m = Remap::methodID(env, cand, "getWatchableObjectByte", "(I)B");
                   if (env->ExceptionCheck()) env->ExceptionClear();
-                  if (!m) { m = env->GetMethodID(cand, "func_75683_a", "(I)B"); if (env->ExceptionCheck()) env->ExceptionClear(); }
-                  if (!m) { m = env->GetMethodID(cand, "a", "(I)B");             if (env->ExceptionCheck()) env->ExceptionClear(); }
+                  if (!m) { m = Remap::methodID(env, cand, "func_75683_a", "(I)B"); if (env->ExceptionCheck()) env->ExceptionClear(); }
+                  if (!m) { m = Remap::methodID(env, cand, "a", "(I)B");             if (env->ExceptionCheck()) env->ExceptionClear(); }
                   if (m) {
-                    jfieldID dwFid = env->GetFieldID(g_jc.entityCls, fName, fSig);
+                    jfieldID dwFid = Remap::fieldID(env, g_jc.entityCls, fName, fSig);
                     if (env->ExceptionCheck()) env->ExceptionClear();
                     if (dwFid) {
                       g_jc.f_dataWatcher = dwFid;
@@ -974,7 +997,7 @@ static void ensureJni(JNIEnv *env) {
       }
     }
 
-    g_jc.f_hurtTime = fid(g_jc.epCls, "hurtTime", "field_70737_aN", "aW", "I");
+    g_jc.f_hurtTime = fid(g_jc.epCls, "hurtTime", "field_70737_aN", "au", "I");
     if (!g_jc.f_hurtTime) {
       if (env->ExceptionCheck())
         env->ExceptionClear();
@@ -1002,6 +1025,9 @@ static void ensureJni(JNIEnv *env) {
     itemStack = tryFind("zx");
   if (itemStack) {
     g_jc.itemStackCls = (jclass)env->NewGlobalRef(itemStack);
+    g_jc.m_isGetItem = mid(g_jc.itemStackCls, "getItem", "func_77973_b", "b",
+                           "()Lnet/minecraft/item/Item;");
+    if (env->ExceptionCheck()) env->ExceptionClear();
     const char *itemSigs[] = {
         "()Lnet/minecraft/item/Item;", "()Ladb;", "()Lzw;",
         "()Lzv;", "()Lzu;", "()Lzx;", nullptr};
@@ -1010,7 +1036,7 @@ static void ensureJni(JNIEnv *env) {
     for (int s = 0; itemSigs[s] && !g_jc.m_isGetItem; s++) {
       for (int n = 0; itemNames[n] && !g_jc.m_isGetItem; n++) {
         g_jc.m_isGetItem =
-            env->GetMethodID(g_jc.itemStackCls, itemNames[n], itemSigs[s]);
+            Remap::methodID(env, g_jc.itemStackCls, itemNames[n], itemSigs[s]);
         if (env->ExceptionCheck()) env->ExceptionClear();
       }
     }
@@ -1023,6 +1049,9 @@ static void ensureJni(JNIEnv *env) {
   if (!item) item = tryFind("zw");
   if (item) {
     g_jc.itemCls = (jclass)env->NewGlobalRef(item);
+    g_jc.m_itemGetIdStatic = lc->GetStaticMethodID(
+        g_jc.itemCls, "getIdFromItem", "(Lnet/minecraft/item/Item;)I", "func_150891_b", "b");
+    if (env->ExceptionCheck()) env->ExceptionClear();
     const char *paramSigs[] = {
         "(Lnet/minecraft/item/Item;)I", "(Ladb;)I", "(Lzw;)I",
         "(Lzv;)I", nullptr};
@@ -1030,8 +1059,7 @@ static void ensureJni(JNIEnv *env) {
                               "b", "c", "a", nullptr};
     for (int s = 0; paramSigs[s] && !g_jc.m_itemGetIdStatic; s++) {
       for (int n = 0; gidNames[n] && !g_jc.m_itemGetIdStatic; n++) {
-        g_jc.m_itemGetIdStatic = env->GetStaticMethodID(
-            g_jc.itemCls, gidNames[n], paramSigs[s]);
+        g_jc.m_itemGetIdStatic = Remap::staticMethodID(env, g_jc.itemCls, gidNames[n], paramSigs[s]);
         if (env->ExceptionCheck()) env->ExceptionClear();
       }
     }
@@ -1039,6 +1067,79 @@ static void ensureJni(JNIEnv *env) {
 
   if (env->ExceptionCheck())
     env->ExceptionClear();
+
+  if (g_jc.entityCls) {
+    g_jc.f_serverPosX = fid(g_jc.entityCls, "serverPosX", "field_70118_ct", "bW", "I");
+    g_jc.f_serverPosY = fid(g_jc.entityCls, "serverPosY", "field_70117_cu", "bX", "I");
+    g_jc.f_serverPosZ = fid(g_jc.entityCls, "serverPosZ", "field_70116_cv", "bY", "I");
+    if (env->ExceptionCheck()) env->ExceptionClear();
+  }
+  jclass dwOpt = lc->GetClass("net.minecraft.entity.DataWatcher");
+  if (!dwOpt) dwOpt = tryFind("pz");
+  if (jclass dw = dwOpt) {
+    for (const char *n : {"getWatchableObjectInt", "func_75679_c", "c"}) {
+      if (g_jc.m_getWatchableObjectInt) break;
+      g_jc.m_getWatchableObjectInt = Remap::methodID(env, dw, n, "(I)I");
+      if (env->ExceptionCheck()) env->ExceptionClear();
+    }
+  }
+  {
+    jclass bp = lc->GetClass("net.minecraft.util.BlockPos");
+    jclass world = lc->GetClass("net.minecraft.world.World");
+    jclass state = lc->GetClass("net.minecraft.block.state.IBlockState");
+    jclass block = lc->GetClass("net.minecraft.block.Block");
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (!bp) bp = tryFind("cj");
+    if (!world) world = tryFind("adm");
+    if (!state) state = tryFind("alz");
+    if (!block) block = tryFind("afh");
+    if (bp && world && state && block) {
+      g_jc.blockPosCls = (jclass)env->NewGlobalRef(bp);
+      g_jc.blockCls = (jclass)env->NewGlobalRef(block);
+      g_jc.m_blockPosInit = env->GetMethodID(bp, "<init>", "(III)V");
+      if (env->ExceptionCheck()) { env->ExceptionClear(); g_jc.m_blockPosInit = nullptr; }
+      g_jc.m_getBlockState = lc->GetMethodID(world, "getBlockState",
+          "(Lnet/minecraft/util/BlockPos;)Lnet/minecraft/block/state/IBlockState;",
+          "func_180495_p", "p", "(Lcj;)Lalz;");
+      if (env->ExceptionCheck()) env->ExceptionClear();
+      g_jc.m_stateGetBlock = lc->GetMethodID(state, "getBlock", "()Lnet/minecraft/block/Block;",
+          "func_177230_c", "c", "()Lafh;");
+      if (env->ExceptionCheck()) env->ExceptionClear();
+      g_jc.m_getIdFromBlock = lc->GetStaticMethodID(block, "getIdFromBlock",
+          "(Lnet/minecraft/block/Block;)I", "func_149682_b", "a", "(Lafh;)I");
+      if (env->ExceptionCheck()) env->ExceptionClear();
+    }
+  }
+  mapLog("ensureJni optional: serverPos=%d/%d/%d potionColour=%d blocks=%d/%d/%d/%d hurtTime=%p",
+         (int)!!g_jc.f_serverPosX, (int)!!g_jc.f_serverPosY, (int)!!g_jc.f_serverPosZ,
+         (int)!!g_jc.m_getWatchableObjectInt, (int)!!g_jc.m_blockPosInit,
+         (int)!!g_jc.m_getBlockState, (int)!!g_jc.m_stateGetBlock,
+         (int)!!g_jc.m_getIdFromBlock, (void *)g_jc.f_hurtTime);
+  debugLog("ensureJni optional: serverPos=%d/%d/%d potionColour=%d blocks=%d/%d/%d/%d",
+           (int)!!g_jc.f_serverPosX, (int)!!g_jc.f_serverPosY, (int)!!g_jc.f_serverPosZ,
+           (int)!!g_jc.m_getWatchableObjectInt, (int)!!g_jc.m_blockPosInit,
+           (int)!!g_jc.m_getBlockState, (int)!!g_jc.m_stateGetBlock,
+           (int)!!g_jc.m_getIdFromBlock);
+
+  {
+    struct Need { const char *what; const void *id; } needs[] = {
+        {"Minecraft class", g_jc.mcCls},        {"theMinecraft", g_jc.f_theMc},
+        {"theWorld", g_jc.f_theWorld},          {"thePlayer", g_jc.f_thePlayer},
+        {"playerEntities", g_jc.f_playerEntities}, {"List.size", g_jc.m_listSize},
+        {"List.get", g_jc.m_listGet},           {"getEntityId", g_jc.m_getEntityId},
+        {"getName", g_jc.m_getName},            {"posX", g_jc.f_posX},
+        {"posY", g_jc.f_posY},                  {"posZ", g_jc.f_posZ},
+        {"rotationYaw", g_jc.f_yaw},            {"rotationPitch", g_jc.f_pitch},
+    };
+    std::string missing;
+    for (const auto &n : needs)
+      if (!n.id) missing += std::string(missing.empty() ? "" : ", ") + n.what;
+    if (!missing.empty()) {
+      Logger::error("[Anticheat] off: could not find %s", missing.c_str());
+      g_jc.failed = true;
+      return;
+    }
+  }
   g_jc.ready = true;
 
   debugLog(
@@ -1134,7 +1235,7 @@ void flag(PlayerData &p, Check *check, const std::string &info, double vl) {
   }
   st.lastFlagMs = now;
 
-  int threshold = Config::getAnticheatVl();
+  int threshold = Config::getAnticheatCheckVl(check->name());
   if (threshold <= 0)
     threshold = 5;
 
@@ -1196,10 +1297,9 @@ void flag(PlayerData &p, Check *check, const std::string &info, double vl) {
                           "7";
   
   {
-    std::lock_guard<std::recursive_mutex> lock(OVson::g_statsMutex);
-    auto itTC = OVson::g_playerTeamColor.find(p.name);
-    if (itTC != OVson::g_playerTeamColor.end() && !itTC->second.empty()) {
-      teamColor = OVson::mcColorForTeam(itTC->second);
+    const std::string team = OVson::teamColors().get(p.name);
+    if (!team.empty()) {
+      teamColor = OVson::mcColorForTeam(team);
     }
   }
 
@@ -1245,6 +1345,34 @@ void flag(PlayerData &p, Check *check, const std::string &info, double vl) {
     ChatSDK::showClientMessage(msg);
   }
 }
+
+static int blockIdAt(JNIEnv *env, jobject world, int x, int y, int z) {
+  if (!world || !g_jc.blockPosCls || !g_jc.m_blockPosInit || !g_jc.m_getBlockState ||
+      !g_jc.m_stateGetBlock || !g_jc.blockCls || !g_jc.m_getIdFromBlock)
+    return -1;
+  int id = -1;
+  jobject pos = env->NewObject(g_jc.blockPosCls, g_jc.m_blockPosInit, x, y, z);
+  if (pos && !env->ExceptionCheck()) {
+    jobject state = env->CallObjectMethod(world, g_jc.m_getBlockState, pos);
+    if (state && !env->ExceptionCheck()) {
+      jobject block = env->CallObjectMethod(state, g_jc.m_stateGetBlock);
+      if (block && !env->ExceptionCheck()) {
+        id = env->CallStaticIntMethod(g_jc.blockCls, g_jc.m_getIdFromBlock, block);
+        if (env->ExceptionCheck()) id = -1;
+      }
+      if (block) env->DeleteLocalRef(block);
+    }
+    if (state) env->DeleteLocalRef(state);
+  }
+  if (pos) env->DeleteLocalRef(pos);
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    id = -1;
+  }
+  return id;
+}
+
+static bool isPlaceableBlockItem(int id) { return id > 0 && id < 256; }
 
 static void tickOnce(JNIEnv *env) {
   ensureJni(env);
@@ -1315,8 +1443,8 @@ static void tickOnce(JNIEnv *env) {
     }
   }
 
-  env->DeleteLocalRef(world);
   if (!playerList) {
+    env->DeleteLocalRef(world);
     if (localPlayer) env->DeleteLocalRef(localPlayer);
     static int s_skipCount = 0;
     if ((s_skipCount++ % 100) == 0)
@@ -1354,11 +1482,37 @@ static void tickOnce(JNIEnv *env) {
     p.entityId = (int)eid;
     p.isLocalPlayer = isLocal;
     
-    if (g_jc.f_ticksExisted) {
-        p.currentTick = env->GetIntField(ent, g_jc.f_ticksExisted);
-        if (env->ExceptionCheck()) env->ExceptionClear();
-    } else {
+    {
+      const ULONGLONG nowMs = GetTickCount64();
+      long newTick = -1;
+      if (g_jc.f_ticksExisted) {
+        newTick = env->GetIntField(ent, g_jc.f_ticksExisted);
+        if (env->ExceptionCheck()) {
+          env->ExceptionClear();
+          newTick = -1;
+        }
+      }
+      if (newTick >= 0) {
+        if (newTick == p.lastProcessedTick) {
+          env->DeleteLocalRef(ent);
+          continue;
+        }
+        if (newTick < p.lastProcessedTick) {
+          p.history.clear();
+          p.pendingBlockHits.clear();
+          p.useItemStreak = 0;
+          p.airBelowValid = false;
+        }
+        p.currentTick = newTick;
+      } else {
+        if (nowMs - p.lastProcessedMs < 45) {
+          env->DeleteLocalRef(ent);
+          continue;
+        }
         p.currentTick++;
+      }
+      p.lastProcessedTick = p.currentTick;
+      p.lastProcessedMs = nowMs;
     }
     long tick = p.currentTick;
 
@@ -1382,7 +1536,7 @@ static void tickOnce(JNIEnv *env) {
               k++;
             }
           }
-          p.name = cleaned;
+          p.name = OVson::TabNames::fullName(cleaned);
           env->ReleaseStringUTFChars(jn, u);
         }
         env->DeleteLocalRef(jn);
@@ -1424,9 +1578,10 @@ static void tickOnce(JNIEnv *env) {
         if (env->ExceptionCheck()) env->ExceptionClear();
         else if (sp > 0.0f && sp < 1.0f) swingAny = true;
       }
-      if (!swingAny) {
+      int swingInt = -1;
+      {
           jfieldID fidInt = g_jc.f_swingProgressInt;
-          if (!fidInt) {
+          if (!fidInt && !Remap::active()) {
               static jfieldID f_au = env->GetFieldID(g_jc.epCls, "au", "I");
               if (env->ExceptionCheck()) env->ExceptionClear();
               fidInt = f_au;
@@ -1434,9 +1589,16 @@ static void tickOnce(JNIEnv *env) {
           if (fidInt) {
               jint iv = env->GetIntField(ent, fidInt);
               if (env->ExceptionCheck()) env->ExceptionClear();
-              else if (iv > 0 && iv < 10) swingAny = true;
+              else {
+                  swingInt = iv;
+                  if (!swingAny && iv > 0 && iv < 10) swingAny = true;
+              }
           }
       }
+      const bool newSwing = swingAny && (!p.lastSwingAny ||
+                            (swingInt >= 0 && p.lastSwingInt >= 0 && swingInt < p.lastSwingInt));
+      p.lastSwingAny = swingAny;
+      p.lastSwingInt = swingInt;
 
       if (!swingAny && isLocal && g_swingProbeCount > 0) {
         for (int i = 0; i < g_swingProbeCount; i++) {
@@ -1453,7 +1615,7 @@ static void tickOnce(JNIEnv *env) {
         }
       }
 
-      if (swingAny) {
+      if (newSwing) {
           p.lastSwingTick = tick;
       }
       p.isSwingInProgress = (tick - p.lastSwingTick < 15);
@@ -1515,10 +1677,10 @@ static void tickOnce(JNIEnv *env) {
         }
       }
     }
-    p.onGround = env->GetBooleanField(ent, g_jc.f_onGround) == JNI_TRUE;
-    p.isSwingInProgress =
-        env->GetBooleanField(ent, g_jc.f_isSwingInProgress) == JNI_TRUE;
-    p.hurtTime = env->GetIntField(ent, g_jc.f_hurtTime);
+    if (g_jc.f_onGround)
+      p.onGround = env->GetBooleanField(ent, g_jc.f_onGround) == JNI_TRUE;
+    if (g_jc.f_hurtTime)
+      p.hurtTime = env->GetIntField(ent, g_jc.f_hurtTime);
 
     if (g_jc.f_isSneaking) {
       p.isSneaking = env->GetBooleanField(ent, g_jc.f_isSneaking) == JNI_TRUE;
@@ -1602,7 +1764,7 @@ static void tickOnce(JNIEnv *env) {
                     mapLog("lockdown[%s]: already resolved (%p), skipping '%s'", label, (void*)slot, name);
                     return;
                 }
-                jfieldID id = env->GetFieldID(epCls, name, sig);
+                jfieldID id = Remap::fieldID(env, epCls, name, sig);
                 if (env->ExceptionCheck()) env->ExceptionClear();
                 if (id) {
                     slot = id;
@@ -1704,10 +1866,9 @@ static void tickOnce(JNIEnv *env) {
         }
 
         if (g_jc.m_isSprinting) p.isSprinting = env->CallBooleanMethod(ent, g_jc.m_isSprinting) == JNI_TRUE;
-        if (p.isSwingInProgress) p.lastSwingTick = tick;
 
         p.heldItemId = 0;
-        if (g_jc.m_getHeldItem) {
+        if (g_jc.m_getHeldItem && g_jc.m_isGetItem && g_jc.itemCls && g_jc.m_itemGetIdStatic) {
             jobject stack = env->CallObjectMethod(ent, g_jc.m_getHeldItem);
             if (stack) {
                 jobject item = env->CallObjectMethod(stack, g_jc.m_isGetItem);
@@ -1718,6 +1879,88 @@ static void tickOnce(JNIEnv *env) {
                 env->DeleteLocalRef(stack);
             }
             if (env->ExceptionCheck()) env->ExceptionClear();
+        }
+
+        {
+            PlayerData::TickSample s;
+            s.tick = tick;
+            s.ms = GetTickCount64();
+            s.x = p.posX;
+            s.y = p.posY;
+            s.z = p.posZ;
+            if (!p.isLocalPlayer && g_jc.f_serverPosX && g_jc.f_serverPosY && g_jc.f_serverPosZ) {
+                const jint sx = env->GetIntField(ent, g_jc.f_serverPosX);
+                const jint sy = env->GetIntField(ent, g_jc.f_serverPosY);
+                const jint sz = env->GetIntField(ent, g_jc.f_serverPosZ);
+                if (env->ExceptionCheck()) {
+                    env->ExceptionClear();
+                } else if (sx != 0 || sy != 0 || sz != 0) {
+                    s.x = sx / 32.0;
+                    s.y = sy / 32.0;
+                    s.z = sz / 32.0;
+                }
+            }
+            s.yaw = p.rotYaw;
+            s.pitch = p.rotPitch;
+            s.onGround = p.onGround;
+            s.usingItem = p.isUsingItem;
+            s.heldItemId = p.heldItemId;
+
+            if (const PlayerData::TickSample *prev = p.sampleAgo(0)) {
+                const double dx = s.x - prev->x, dy = s.y - prev->y, dz = s.z - prev->z;
+                if (dx * dx + dy * dy + dz * dz > 16.0) p.lastTeleportTick = tick;
+            }
+            p.pushSample(s);
+
+            if (p.hurtTime > 0) p.lastHurtTick = tick;
+            p.useItemStreak = p.isUsingItem ? p.useItemStreak + 1 : 0;
+
+            if (g_jc.f_dataWatcher && g_jc.m_getWatchableObjectInt) {
+                jobject dw = env->GetObjectField(ent, g_jc.f_dataWatcher);
+                if (env->ExceptionCheck()) env->ExceptionClear();
+                if (dw) {
+                    const jint c = env->CallIntMethod(dw, g_jc.m_getWatchableObjectInt, 7);
+                    if (env->ExceptionCheck()) {
+                        env->ExceptionClear();
+                    } else if (c != p.potionColor) {
+                        const PotionGuess g = classifyPotionColor(c);
+                        p.potionColor = c;
+                        p.potionSpeed = g.speed;
+                        p.potionJump = g.jump;
+                        p.potionUnknown = g.unknown;
+                        mapLog("Potions [%s%s]: colour=#%06X -> %s (speed=%d jump=%d)",
+                               p.name.c_str(), p.isLocalPlayer ? " local" : "", (unsigned)c & 0xFFFFFF,
+                               g.what, (int)g.speed, (int)g.jump);
+                    }
+                    env->DeleteLocalRef(dw);
+                }
+            }
+
+            if (isPlaceableBlockItem(p.heldItemId) && p.rotPitch > 45.0f) {
+                const int bx = (int)std::floor(s.x);
+                const int bz = (int)std::floor(s.z);
+                const int belowY = (int)std::floor(s.y - 0.01);
+                if (p.airBelowValid && tick - p.airBelowTick <= 10) {
+                    const int id = blockIdAt(env, world, p.airBelowX, p.airBelowY, p.airBelowZ);
+                    if (id > 0) {
+                        p.lastPlaceTick = tick;
+                        p.airBelowValid = false;
+                    }
+                } else {
+                    p.airBelowValid = false;
+                }
+                const int under = s.onGround ? blockIdAt(env, world, bx, belowY, bz) : -1;
+                if (under == 0 && !(p.airBelowValid && p.airBelowX == bx && p.airBelowY == belowY &&
+                                    p.airBelowZ == bz)) {
+                    p.airBelowValid = true;
+                    p.airBelowX = bx;
+                    p.airBelowY = belowY;
+                    p.airBelowZ = bz;
+                    p.airBelowTick = tick;
+                }
+            } else {
+                p.airBelowValid = false;
+            }
         }
 
         for (auto& chk : g_checks) {
@@ -1743,6 +1986,7 @@ static void tickOnce(JNIEnv *env) {
     }
 
     env->DeleteLocalRef(playerList);
+    env->DeleteLocalRef(world);
     if (localPlayer)
         env->DeleteLocalRef(localPlayer);
 }

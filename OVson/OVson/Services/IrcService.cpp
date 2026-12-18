@@ -1,11 +1,14 @@
 #define WIN32_LEAN_AND_MEAN
 #include "IrcService.h"
+#include "../Utils/ThreadTracker.h"
+#include "../Utils/Json.h"
 
 #include <windows.h>
 #include <mmsystem.h>
 #include <winhttp.h>
 #include <bcrypt.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -25,6 +28,7 @@
 #include "../Logic/StatsTracker.h"
 #include "../Logic/StatsTracker.internal.h"
 #include "../Java.h"
+#include "../Net/Http.h"
 
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "bcrypt.lib")
@@ -76,170 +80,121 @@ static void interruptibleSleep(int seconds, uint64_t myGen) {
 }
 
 static std::string escapeJson(const std::string& in) {
+    return Json::escape(in);
+}
+
+
+static std::string jsonStr(const Json::Value* v, const char* key) {
     std::string out;
-    out.reserve(in.size() + 16);
-    for (char c : in) {
-        if (c == '"') out += "\\\"";
-        else if (c == '\\') out += "\\\\";
-        else if (c == '\b') out += "\\b";
-        else if (c == '\f') out += "\\f";
-        else if (c == '\n') out += "\\n";
-        else if (c == '\r') out += "\\r";
-        else if (c == '\t') out += "\\t";
-        else if ((unsigned char)c < 0x20) {
-            char buf[8];
-            snprintf(buf, sizeof(buf), "\\u%04x", (unsigned char)c);
-            out += buf;
-        } else {
-            out += c;
+    Json::findString(v, key, out);
+    return out;
+}
+
+static bool jsonFlag(const Json::Value* v, const char* key, bool def = false) {
+    const Json::Value* f = Json::find(v, key);
+    if (!f) return def;
+    if (f->is_boolean()) return f->get<bool>();
+    if (f->is_number_integer()) {
+        const long long n = f->get<long long>();
+        if (n == 1) return true;
+        if (n == 0) return false;
+        return def;
+    }
+    if (f->is_string()) {
+        const std::string& t = f->get_ref<const std::string&>();
+        if (t == "true" || t == "1") return true;
+        if (t == "false" || t == "0") return false;
+    }
+    return def;
+}
+
+static int jsonInt(const Json::Value* v, const char* key, int def = 0) {
+    int n = def;
+    Json::findInt(v, key, n);
+    return n;
+}
+
+
+static void wipe(std::string& secret) {
+    if (!secret.empty()) SecureZeroMemory(&secret[0], secret.size());
+    secret.clear();
+}
+
+static std::string sessionString(JNIEnv* env, jobject session, jclass sessionCls,
+                                 const char* mcp, const char* srg, const char* notch) {
+    jmethodID m = lc->GetMethodID(sessionCls, mcp, "()Ljava/lang/String;", srg, notch);
+    if (!m) return "";
+    jstring js = (jstring)env->CallObjectMethod(session, m);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return ""; }
+    std::string out;
+    if (js) {
+        const char* utf = env->GetStringUTFChars(js, nullptr);
+        if (utf) {
+            out = utf;
+            env->ReleaseStringUTFChars(js, utf);
         }
+        env->DeleteLocalRef(js);
     }
     return out;
 }
 
-static std::string extractJsonString(const std::string& json, const std::string& key) {
-    if (json.empty() || key.empty()) return "";
-    try {
-        std::string needle = "\"" + key + "\":";
-        size_t pos = json.find(needle);
-        if (pos == std::string::npos) return "";
+static bool joinMojangSession(const std::string& serverId, std::string& outName, std::string& outError) {
+    JNIEnv* env = lc ? lc->getEnv() : nullptr;
+    if (!env) { outError = "game not ready"; return false; }
+    if (env->PushLocalFrame(32) != 0) { env->ExceptionClear(); outError = "JNI error"; return false; }
+    struct PopFrame { JNIEnv* e; ~PopFrame() { e->PopLocalFrame(nullptr); } } popFrame{env};
 
-        pos += needle.length();
-        while (pos < json.length() && (json[pos] == ' ' || json[pos] == '\t')) pos++;
-
-        if (pos >= json.length()) return "";
-
-        if (json[pos] == '"') {
-            pos++;
-            std::string res;
-            res.reserve(64);
-            while (pos < json.length()) {
-                if (json[pos] == '\\' && pos + 1 < json.length()) {
-                    char esc = json[pos + 1];
-                    if (esc == 'u' && pos + 5 < json.length()) {
-                        try {
-                            std::string hexStr = json.substr(pos + 2, 4);
-                            unsigned long cp = std::stoul(hexStr, nullptr, 16);
-                            if (cp < 0x80) {
-                                res += (char)cp;
-                            } else if (cp < 0x800) {
-                                res += (char)(0xC0 | (cp >> 6));
-                                res += (char)(0x80 | (cp & 0x3F));
-                            } else {
-                                res += (char)(0xE0 | (cp >> 12));
-                                res += (char)(0x80 | ((cp >> 6) & 0x3F));
-                                res += (char)(0x80 | (cp & 0x3F));
-                            }
-                            pos += 6;
-                            continue;
-                        } catch (...) {}
-                    }
-                    if (esc == 'n') res += '\n';
-                    else if (esc == 'r') res += '\r';
-                    else if (esc == 't') res += '\t';
-                    else if (esc == '"') res += '"';
-                    else if (esc == '\\') res += '\\';
-                    else res += esc;
-                    pos += 2;
-                } else if (json[pos] == '"') {
-                    break;
-                } else {
-                    res += json[pos++];
-                }
-            }
-            return res;
-        }
-    } catch (...) {}
-    return "";
-}
-
-static bool extractJsonBool(const std::string& json, const std::string& key, bool defaultVal = false) {
-    if (json.empty() || key.empty()) return defaultVal;
-    try {
-        std::string needle = "\"" + key + "\":";
-        size_t pos = json.find(needle);
-        if (pos == std::string::npos) return defaultVal;
-
-        pos += needle.length();
-        while (pos < json.length() && (json[pos] == ' ' || json[pos] == '\t')) pos++;
-        if (pos >= json.length()) return defaultVal;
-
-        if (json.compare(pos, 4, "true") == 0) return true;
-        if (json.compare(pos, 5, "false") == 0) return false;
-        if (json[pos] == '1') return true;
-        if (json[pos] == '0') return false;
-        if (json[pos] == '"') {
-            if (json.compare(pos, 6, "\"true\"") == 0) return true;
-            if (json.compare(pos, 7, "\"false\"") == 0) return false;
-            if (json.compare(pos, 3, "\"1\"") == 0) return true;
-            if (json.compare(pos, 3, "\"0\"") == 0) return false;
-        }
-    } catch (...) {}
-    return defaultVal;
-}
-
-static int extractJsonInt(const std::string& json, const std::string& key, int defaultVal = 0) {
-    if (json.empty() || key.empty()) return defaultVal;
-    try {
-        std::string needle = "\"" + key + "\":";
-        size_t pos = json.find(needle);
-        if (pos == std::string::npos) return defaultVal;
-
-        pos += needle.length();
-        while (pos < json.length() && (json[pos] == ' ' || json[pos] == '\t')) pos++;
-        if (pos >= json.length()) return defaultVal;
-
-        return std::stoi(json.substr(pos));
-    } catch (...) {
-        return defaultVal;
+    std::string token, uuid, name;
+    {
+        jclass mcCls = lc->GetClass("net.minecraft.client.Minecraft");
+        jclass sessionCls = lc->GetClass("net.minecraft.util.Session");
+        if (!mcCls || !sessionCls) { outError = "game classes not found"; return false; }
+        jfieldID fMc = lc->GetStaticFieldID(mcCls, "theMinecraft", "Lnet/minecraft/client/Minecraft;",
+                                            "field_71432_P", "S");
+        jmethodID mSession = lc->GetMethodID(mcCls, "getSession", "()Lnet/minecraft/util/Session;",
+                                             "func_110432_I", "L");
+        jobject mc = fMc ? env->GetStaticObjectField(mcCls, fMc) : nullptr;
+        jobject session = (mc && mSession) ? env->CallObjectMethod(mc, mSession) : nullptr;
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (!session) { outError = "no game session"; return false; }
+        token = sessionString(env, session, sessionCls, "getToken", "func_148254_d", "d");
+        uuid = sessionString(env, session, sessionCls, "getPlayerID", "func_148255_b", "b");
+        name = sessionString(env, session, sessionCls, "getUsername", "func_111285_a", "c");
     }
-}
-
-static std::string computeHmacSha256(const std::string& key, const std::string& data) {
-    try {
-        BCRYPT_ALG_HANDLE hAlg = nullptr;
-        BCRYPT_HASH_HANDLE hHash = nullptr;
-        std::string resultHex;
-
-        if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) == 0) {
-            DWORD hashObjSize = 0, cbData = 0;
-            if (BCryptGetProperty(hAlg, BCRYPT_OBJECT_LENGTH, (PBYTE)&hashObjSize, sizeof(DWORD), &cbData, 0) == 0) {
-                std::vector<BYTE> hashObj(hashObjSize);
-                if (BCryptCreateHash(hAlg, &hHash, hashObj.data(), hashObjSize, (PBYTE)key.data(), (ULONG)key.size(), 0) == 0) {
-                    if (BCryptHashData(hHash, (PBYTE)data.data(), (ULONG)data.size(), 0) == 0) {
-                        BYTE hashBuf[32];
-                        if (BCryptFinishHash(hHash, hashBuf, sizeof(hashBuf), 0) == 0) {
-                            std::ostringstream oss;
-                            for (int i = 0; i < 32; ++i) {
-                                oss << std::hex << std::setw(2) << std::setfill('0') << (int)hashBuf[i];
-                            }
-                            resultHex = oss.str();
-                        }
-                    }
-                    BCryptDestroyHash(hHash);
-                }
-            }
-            BCryptCloseAlgorithmProvider(hAlg, 0);
-        }
-        return resultHex;
-    } catch (...) {
-        return "";
+    uuid.erase(std::remove(uuid.begin(), uuid.end(), '-'), uuid.end());
+    if (token.empty() || token == "0" || token == "FML" || uuid.size() != 32 || name.empty()) {
+        wipe(token);
+        outError = "this is not a Mojang / Microsoft account session";
+        return false;
     }
+
+    std::string body = "{\"accessToken\":" + Json::quote(token) +
+                       ",\"selectedProfile\":" + Json::quote(uuid) +
+                       ",\"serverId\":" + Json::quote(serverId) + "}";
+    wipe(token);
+    std::string response;
+    DWORD status = 0;
+    Http::postJson("https://sessionserver.mojang.com/session/minecraft/join", body, response,
+                   &status,  true);
+    wipe(body);
+    if (status != 204 && status != 200) {
+        outError = status ? "Mojang refused the session (HTTP " + std::to_string(status) + ")"
+                          : "could not reach Mojang";
+        return false;
+    }
+    outName = name;
+    return true;
 }
 
-static std::string generateNonce() {
-    try {
-        BYTE rnd[16]{};
-        BCryptGenRandom(nullptr, rnd, sizeof(rnd), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
-        std::ostringstream oss;
-        for (int i = 0; i < 16; ++i) {
-            oss << std::hex << std::setw(2) << std::setfill('0') << (int)rnd[i];
-        }
-        return oss.str();
-    } catch (...) {
-        return "fallbacknonce1234";
-    }
+static bool sendNow(const std::string& packet) {
+    std::lock_guard<std::recursive_mutex> lock(s_handleMutex);
+    if (!s_hWebSocket) return false;
+    return WinHttpWebSocketSend(s_hWebSocket, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
+                                (PVOID)packet.data(), (DWORD)packet.length()) == ERROR_SUCCESS;
 }
+
+static std::atomic<ULONGLONG> s_authRetryAfter{0};
+static std::atomic<ULONGLONG> s_lastAuthErrorShown{0};
 
 static void printToChat(const std::string& message) {
     if (message.empty()) return;
@@ -572,93 +527,77 @@ void clearCustomRanks() {
     s_customRanks.clear();
 }
 
+static void loadCustomRankObject(const Json::Value& obj, const std::string& keyBefore) {
+    const Json::Value* sub = &obj;
+    std::string u = jsonStr(sub, "username");
+    if (u.empty()) u = jsonStr(sub, "user");
+    if (u.empty()) u = jsonStr(sub, "name");
+    if (u.empty() && !keyBefore.empty()) {
+        std::string lk = toLowerStr(keyBefore);
+        if (lk != "ranks" && lk != "users" && lk != "players" && lk != "data") {
+            u = keyBefore;
+        }
+    }
+    if (u.empty()) return;
+
+    std::string title = jsonStr(sub, "rank");
+    if (title.empty()) title = jsonStr(sub, "title");
+    if (title.empty()) title = jsonStr(sub, "prefix");
+
+    std::string col = jsonStr(sub, "rankColor");
+    if (col.empty()) col = jsonStr(sub, "color");
+    if (col.empty()) col = jsonStr(sub, "prefixColor");
+
+    std::string ncol = jsonStr(sub, "nameColor");
+    if (ncol.empty()) ncol = jsonStr(sub, "playerColor");
+    if (ncol.empty()) ncol = jsonStr(sub, "userColor");
+
+    bool b = jsonFlag(sub, "bold");
+    bool it_flag = jsonFlag(sub, "italic") || jsonFlag(sub, "italics");
+    bool u_flag = jsonFlag(sub, "underline") || jsonFlag(sub, "underlined");
+    bool s_flag = jsonFlag(sub, "strike") || jsonFlag(sub, "strikethrough");
+    bool k_flag = jsonFlag(sub, "magic") || jsonFlag(sub, "obfuscated");
+    std::string fmt = jsonStr(sub, "format");
+    if (fmt.empty()) fmt = jsonStr(sub, "rankFormat");
+
+    bool nb = jsonFlag(sub, "nameBold") || jsonFlag(sub, "playerBold");
+    bool nit = jsonFlag(sub, "nameItalic") || jsonFlag(sub, "playerItalic");
+    bool nu = jsonFlag(sub, "nameUnderline") || jsonFlag(sub, "nameUnderlined") || jsonFlag(sub, "playerUnderline");
+    bool ns = jsonFlag(sub, "nameStrike") || jsonFlag(sub, "nameStrikethrough") || jsonFlag(sub, "playerStrike");
+    bool nk = jsonFlag(sub, "nameMagic") || jsonFlag(sub, "nameObfuscated") || jsonFlag(sub, "playerMagic");
+    std::string nfmt = jsonStr(sub, "nameFormat");
+    if (nfmt.empty()) nfmt = jsonStr(sub, "playerFormat");
+
+    std::string finalRankColor = buildMinecraftFormatting(col, fmt, b, it_flag, u_flag, s_flag, k_flag, "\xC2\xA7" "b");
+    std::string finalNameColor = "";
+    if (!ncol.empty() || nb || nit || nu || ns || nk || !nfmt.empty()) {
+        finalNameColor = buildMinecraftFormatting(ncol, nfmt, nb, nit, nu, ns, nk, "\xC2\xA7" "7");
+    }
+
+    if (!title.empty() || !finalNameColor.empty()) {
+        s_customRanks[toLowerStr(u)] = { title, finalRankColor, finalNameColor };
+    }
+}
+
+static void walkCustomRanks(const Json::Value& v, const std::string& key) {
+    if (v.is_object()) {
+        loadCustomRankObject(v, key);
+        for (auto it = v.begin(); it != v.end(); ++it) walkCustomRanks(*it, it.key());
+    } else if (v.is_array()) {
+        for (const Json::Value& e : v) walkCustomRanks(e, "");
+    }
+}
+
 void loadCustomRanksFromJson(const std::string& json) {
     if (json.empty()) return;
+    const auto doc = Json::parse(json);
+    if (!doc) {
+        Logger::error("[IrcService] custom ranks: not valid JSON");
+        return;
+    }
     try {
         std::lock_guard<std::mutex> lock(s_ranksMutex);
-        size_t pos = 0;
-        while ((pos = json.find('{', pos)) != std::string::npos) {
-            int depth = 1;
-            size_t closeBrace = pos + 1;
-            while (closeBrace < json.size() && depth > 0) {
-                if (json[closeBrace] == '{') depth++;
-                else if (json[closeBrace] == '}') depth--;
-                if (depth == 0) break;
-                closeBrace++;
-            }
-            if (depth != 0) break;
-
-            std::string keyBefore;
-            if (pos > 0) {
-                int p = (int)pos - 1;
-                while (p >= 0 && (json[p] == ' ' || json[p] == '\t' || json[p] == '\r' || json[p] == '\n')) p--;
-                if (p >= 0 && json[p] == ':') {
-                    p--;
-                    while (p >= 0 && (json[p] == ' ' || json[p] == '\t' || json[p] == '\r' || json[p] == '\n')) p--;
-                    if (p >= 0 && json[p] == '"') {
-                        int qEnd = p;
-                        int qStart = qEnd - 1;
-                        while (qStart >= 0 && json[qStart] != '"') qStart--;
-                        if (qStart >= 0) {
-                            keyBefore = json.substr(qStart + 1, qEnd - qStart - 1);
-                        }
-                    }
-                }
-            }
-
-            std::string sub = json.substr(pos, closeBrace - pos + 1);
-
-            std::string u = extractJsonString(sub, "username");
-            if (u.empty()) u = extractJsonString(sub, "user");
-            if (u.empty()) u = extractJsonString(sub, "name");
-            if (u.empty() && !keyBefore.empty()) {
-                std::string lk = toLowerStr(keyBefore);
-                if (lk != "ranks" && lk != "users" && lk != "players" && lk != "data") {
-                    u = keyBefore;
-                }
-            }
-
-            if (!u.empty()) {
-                std::string title = extractJsonString(sub, "rank");
-                if (title.empty()) title = extractJsonString(sub, "title");
-                if (title.empty()) title = extractJsonString(sub, "prefix");
-
-                std::string col = extractJsonString(sub, "rankColor");
-                if (col.empty()) col = extractJsonString(sub, "color");
-                if (col.empty()) col = extractJsonString(sub, "prefixColor");
-
-                std::string ncol = extractJsonString(sub, "nameColor");
-                if (ncol.empty()) ncol = extractJsonString(sub, "playerColor");
-                if (ncol.empty()) ncol = extractJsonString(sub, "userColor");
-
-                bool b = extractJsonBool(sub, "bold");
-                bool it_flag = extractJsonBool(sub, "italic") || extractJsonBool(sub, "italics");
-                bool u_flag = extractJsonBool(sub, "underline") || extractJsonBool(sub, "underlined");
-                bool s_flag = extractJsonBool(sub, "strike") || extractJsonBool(sub, "strikethrough");
-                bool k_flag = extractJsonBool(sub, "magic") || extractJsonBool(sub, "obfuscated");
-                std::string fmt = extractJsonString(sub, "format");
-                if (fmt.empty()) fmt = extractJsonString(sub, "rankFormat");
-
-                bool nb = extractJsonBool(sub, "nameBold") || extractJsonBool(sub, "playerBold");
-                bool nit = extractJsonBool(sub, "nameItalic") || extractJsonBool(sub, "playerItalic");
-                bool nu = extractJsonBool(sub, "nameUnderline") || extractJsonBool(sub, "nameUnderlined") || extractJsonBool(sub, "playerUnderline");
-                bool ns = extractJsonBool(sub, "nameStrike") || extractJsonBool(sub, "nameStrikethrough") || extractJsonBool(sub, "playerStrike");
-                bool nk = extractJsonBool(sub, "nameMagic") || extractJsonBool(sub, "nameObfuscated") || extractJsonBool(sub, "playerMagic");
-                std::string nfmt = extractJsonString(sub, "nameFormat");
-                if (nfmt.empty()) nfmt = extractJsonString(sub, "playerFormat");
-
-                std::string finalRankColor = buildMinecraftFormatting(col, fmt, b, it_flag, u_flag, s_flag, k_flag, "\xC2\xA7" "b");
-                std::string finalNameColor = "";
-                if (!ncol.empty() || nb || nit || nu || ns || nk || !nfmt.empty()) {
-                    finalNameColor = buildMinecraftFormatting(ncol, nfmt, nb, nit, nu, ns, nk, "\xC2\xA7" "7");
-                }
-
-                if (!title.empty() || !finalNameColor.empty()) {
-                    s_customRanks[toLowerStr(u)] = { title, finalRankColor, finalNameColor };
-                }
-            }
-            pos = pos + 1;
-        }
+        walkCustomRanks(*doc, "");
     } catch (...) {}
 }
 
@@ -739,150 +678,138 @@ static void closeHandles() {
     }
 }
 
+static void applyRankStyle(const Json::Value* src, std::string& title, std::string& color, std::string& nameColor) {
+    if (!src) return;
+    std::string t = jsonStr(src, "title");
+    if (t.empty()) t = jsonStr(src, "name");
+    std::string c = jsonStr(src, "color");
+    std::string nc = jsonStr(src, "nameColor");
+    bool b = jsonFlag(src, "bold");
+    bool it_flag = jsonFlag(src, "italic") || jsonFlag(src, "italics");
+    bool u_flag = jsonFlag(src, "underline") || jsonFlag(src, "underlined");
+    bool s_flag = jsonFlag(src, "strike") || jsonFlag(src, "strikethrough");
+    bool k_flag = jsonFlag(src, "magic") || jsonFlag(src, "obfuscated");
+    std::string fmt = jsonStr(src, "format");
+
+    bool nb = jsonFlag(src, "nameBold");
+    bool nit = jsonFlag(src, "nameItalic");
+    bool nu = jsonFlag(src, "nameUnderline") || jsonFlag(src, "nameUnderlined");
+    bool ns = jsonFlag(src, "nameStrike") || jsonFlag(src, "nameStrikethrough");
+    bool nk = jsonFlag(src, "nameMagic") || jsonFlag(src, "nameObfuscated");
+    std::string nfmt = jsonStr(src, "nameFormat");
+
+    if (!t.empty()) title = t;
+    if (!c.empty() || b || it_flag || u_flag || s_flag || k_flag || !fmt.empty()) {
+        color = buildMinecraftFormatting(c, fmt, b, it_flag, u_flag, s_flag, k_flag, "\xC2\xA7" "b");
+    }
+    if (!nc.empty() || nb || nit || nu || ns || nk || !nfmt.empty()) {
+        nameColor = buildMinecraftFormatting(nc, nfmt, nb, nit, nu, ns, nk, "\xC2\xA7" "7");
+    }
+}
+
+static bool lookupCustomRank(const std::string& user, std::string& title, std::string& color, std::string& nameColor) {
+    std::lock_guard<std::mutex> lock(s_ranksMutex);
+    auto it = s_customRanks.find(toLowerStr(user));
+    if (it == s_customRanks.end()) return false;
+    title = it->second.rankTitle;
+    color = it->second.rankColor;
+    if (!it->second.nameColor.empty()) nameColor = it->second.nameColor;
+    return true;
+}
+
+static void resolveRank(const std::string& user, const Json::Value* packet,
+                        std::string& title, std::string& color, std::string& nameColor) {
+    if (lookupCustomRank(user, title, color, nameColor)) return;
+    applyRankStyle(Json::object(Json::find(packet, "rank")), title, color, nameColor);
+}
+
+static std::string rankPrefixOf(const std::string& title, const std::string& color) {
+    if (title.empty() || title == "User") return "";
+    return color + "[" + title + "] ";
+}
+
+static std::string myLowerName() {
+    std::string myName = toLowerStr(getCurrentUsername());
+    if (myName.empty()) myName = toLowerStr(OVson::getRealLocalUsername(true));
+    if (myName.empty()) myName = toLowerStr(OVson::g_localName);
+    return myName;
+}
+
 static void handleIncomingPacket(const std::string& json) {
     if (json.empty()) return;
     try {
-        std::string type = extractJsonString(json, "type");
+        const auto doc = Json::parse(json);
+        const Json::Value* packet = Json::root(doc);
+        if (!packet) return;
+
+        std::string type = jsonStr(packet, "type");
         if (type.empty()) return;
 
-        if (type == "auth_success") {
+        if (type == "auth_challenge") {
+            const std::string serverId = jsonStr(packet, "serverId");
+            std::string name, error;
+            if (serverId.empty() || serverId.size() > 64) {
+                error = "bad challenge from the server";
+            } else if (joinMojangSession(serverId, name, error)) {
+                setCurrentUsername(name);
+                std::string out = "{\"type\":\"auth\",\"username\":" + Json::quote(name) +
+                                  ",\"serverId\":" + Json::quote(serverId) +
+                                  ",\"status\":\"" + (s_appearOffline.load() ? "offline" : "online") + "\"}";
+                if (!sendNow(out)) error = "could not send the login";
+            }
+            if (!error.empty()) {
+                Logger::error("[IrcService] Account verification failed: %s", error.c_str());
+                s_authRetryAfter.store(GetTickCount64() + 60000);
+                const ULONGLONG now = GetTickCount64();
+                if (now - s_lastAuthErrorShown.load() > 10ULL * 60 * 1000) {
+                    s_lastAuthErrorShown.store(now);
+                    printToChat("\xC2\xA7" "c[IRC] Could not verify your Minecraft account: " + error);
+                }
+                closeHandles();
+            }
+        } else if (type == "auth_success") {
             s_connected.store(true);
             s_sendCv.notify_all();
             syncCustomRanks();
-            std::string user = extractJsonString(json, "username");
-            if (user.empty()) user = extractJsonString(json, "user");
+            std::string user = jsonStr(packet, "username");
+            if (user.empty()) user = jsonStr(packet, "user");
             if (!user.empty()) {
                 setCurrentUsername(user);
             }
             if (s_appearOffline.load()) {
-                std::string packet = "{\"type\":\"status\",\"status\":\"offline\"}";
+                std::string out = "{\"type\":\"status\",\"status\":\"offline\"}";
                 std::lock_guard<std::mutex> lock(s_sendMutex);
-                if (s_sendQueue.size() < 100) s_sendQueue.push(packet);
+                if (s_sendQueue.size() < 100) s_sendQueue.push(out);
                 s_sendCv.notify_one();
             }
-            std::string motd = extractJsonString(json, "motd");
+            std::string motd = jsonStr(packet, "motd");
             if (!motd.empty()) {
                 printToChat(motd);
             }
         } else if (type == "chat") {
             if (s_muted.load()) return;
 
-            std::string sender = extractJsonString(json, "sender");
-            std::string text = extractJsonString(json, "text");
+            std::string sender = jsonStr(packet, "sender");
+            std::string text = jsonStr(packet, "text");
 
             std::string rankTitle = "User";
             std::string rankColor = "§7";
             std::string nameColor = "§7";
+            resolveRank(sender, packet, rankTitle, rankColor, nameColor);
 
-            bool customFound = false;
-            {
-                std::lock_guard<std::mutex> lock(s_ranksMutex);
-                auto it = s_customRanks.find(toLowerStr(sender));
-                if (it != s_customRanks.end()) {
-                    rankTitle = it->second.rankTitle;
-                    rankColor = it->second.rankColor;
-                    if (!it->second.nameColor.empty()) nameColor = it->second.nameColor;
-                    customFound = true;
-                }
-            }
-
-            if (!customFound) {
-                size_t rankPos = json.find("\"rank\":");
-                if (rankPos != std::string::npos) {
-                    std::string rankSub = json.substr(rankPos);
-                    std::string t = extractJsonString(rankSub, "title");
-                    if (t.empty()) t = extractJsonString(rankSub, "name");
-                    std::string c = extractJsonString(rankSub, "color");
-                    std::string nc = extractJsonString(rankSub, "nameColor");
-                    bool b = extractJsonBool(rankSub, "bold");
-                    bool it_flag = extractJsonBool(rankSub, "italic") || extractJsonBool(rankSub, "italics");
-                    bool u_flag = extractJsonBool(rankSub, "underline") || extractJsonBool(rankSub, "underlined");
-                    bool s_flag = extractJsonBool(rankSub, "strike") || extractJsonBool(rankSub, "strikethrough");
-                    bool k_flag = extractJsonBool(rankSub, "magic") || extractJsonBool(rankSub, "obfuscated");
-                    std::string fmt = extractJsonString(rankSub, "format");
-
-                    bool nb = extractJsonBool(rankSub, "nameBold");
-                    bool nit = extractJsonBool(rankSub, "nameItalic");
-                    bool nu = extractJsonBool(rankSub, "nameUnderline") || extractJsonBool(rankSub, "nameUnderlined");
-                    bool ns = extractJsonBool(rankSub, "nameStrike") || extractJsonBool(rankSub, "nameStrikethrough");
-                    bool nk = extractJsonBool(rankSub, "nameMagic") || extractJsonBool(rankSub, "nameObfuscated");
-                    std::string nfmt = extractJsonString(rankSub, "nameFormat");
-
-                    if (!t.empty()) rankTitle = t;
-                    if (!c.empty() || b || it_flag || u_flag || s_flag || k_flag || !fmt.empty()) {
-                        rankColor = buildMinecraftFormatting(c, fmt, b, it_flag, u_flag, s_flag, k_flag, "\xC2\xA7" "b");
-                    }
-                    if (!nc.empty() || nb || nit || nu || ns || nk || !nfmt.empty()) {
-                        nameColor = buildMinecraftFormatting(nc, nfmt, nb, nit, nu, ns, nk, "\xC2\xA7" "7");
-                    }
-                }
-            }
-
-            std::string rankPrefix = "";
-            if (!rankTitle.empty() && rankTitle != "User") {
-                rankPrefix = rankColor + "[" + rankTitle + "] ";
-            }
-
-            std::string formatted = "§b[IRC] " + rankPrefix + nameColor + sender + "§7: §f" + text;
+            std::string formatted = "§b[IRC] " + rankPrefixOf(rankTitle, rankColor) + nameColor + sender + "§7: §f" + text;
             printToChat(formatted);
             playDingSound();
         } else if (type == "dm") {
-            std::string text = extractJsonString(json, "text");
-            std::string dir = extractJsonString(json, "direction");
+            std::string text = jsonStr(packet, "text");
+            std::string dir = jsonStr(packet, "direction");
+            std::string otherUser = (dir == "incoming") ? jsonStr(packet, "from") : jsonStr(packet, "to");
 
             std::string rankTitle = "User";
             std::string rankColor = "§7";
             std::string nameColor = "§7";
-
-            std::string otherUser = (dir == "incoming") ? extractJsonString(json, "from") : extractJsonString(json, "to");
-            bool customFound = false;
-            {
-                std::lock_guard<std::mutex> lock(s_ranksMutex);
-                auto it = s_customRanks.find(toLowerStr(otherUser));
-                if (it != s_customRanks.end()) {
-                    rankTitle = it->second.rankTitle;
-                    rankColor = it->second.rankColor;
-                    if (!it->second.nameColor.empty()) nameColor = it->second.nameColor;
-                    customFound = true;
-                }
-            }
-
-            if (!customFound) {
-                size_t rankPos = json.find("\"rank\":");
-                if (rankPos != std::string::npos) {
-                    std::string rankSub = json.substr(rankPos);
-                    std::string t = extractJsonString(rankSub, "title");
-                    if (t.empty()) t = extractJsonString(rankSub, "name");
-                    std::string c = extractJsonString(rankSub, "color");
-                    std::string nc = extractJsonString(rankSub, "nameColor");
-                    bool b = extractJsonBool(rankSub, "bold");
-                    bool it_flag = extractJsonBool(rankSub, "italic") || extractJsonBool(rankSub, "italics");
-                    bool u_flag = extractJsonBool(rankSub, "underline") || extractJsonBool(rankSub, "underlined");
-                    bool s_flag = extractJsonBool(rankSub, "strike") || extractJsonBool(rankSub, "strikethrough");
-                    bool k_flag = extractJsonBool(rankSub, "magic") || extractJsonBool(rankSub, "obfuscated");
-                    std::string fmt = extractJsonString(rankSub, "format");
-
-                    bool nb = extractJsonBool(rankSub, "nameBold");
-                    bool nit = extractJsonBool(rankSub, "nameItalic");
-                    bool nu = extractJsonBool(rankSub, "nameUnderline") || extractJsonBool(rankSub, "nameUnderlined");
-                    bool ns = extractJsonBool(rankSub, "nameStrike") || extractJsonBool(rankSub, "nameStrikethrough");
-                    bool nk = extractJsonBool(rankSub, "nameMagic") || extractJsonBool(rankSub, "nameObfuscated");
-                    std::string nfmt = extractJsonString(rankSub, "nameFormat");
-
-                    if (!t.empty()) rankTitle = t;
-                    if (!c.empty() || b || it_flag || u_flag || s_flag || k_flag || !fmt.empty()) {
-                        rankColor = buildMinecraftFormatting(c, fmt, b, it_flag, u_flag, s_flag, k_flag, "\xC2\xA7" "b");
-                    }
-                    if (!nc.empty() || nb || nit || nu || ns || nk || !nfmt.empty()) {
-                        nameColor = buildMinecraftFormatting(nc, nfmt, nb, nit, nu, ns, nk, "\xC2\xA7" "7");
-                    }
-                }
-            }
-
-            std::string rankPrefix = "";
-            if (!rankTitle.empty() && rankTitle != "User") {
-                rankPrefix = rankColor + "[" + rankTitle + "] ";
-            }
+            resolveRank(otherUser, packet, rankTitle, rankColor, nameColor);
+            const std::string rankPrefix = rankPrefixOf(rankTitle, rankColor);
 
             std::string formatted;
             if (dir == "incoming") {
@@ -893,96 +820,22 @@ static void handleIncomingPacket(const std::string& json) {
             }
             printToChat(formatted);
         } else if (type == "user_list") {
-            int reportedCount = extractJsonInt(json, "count", 0);
-            std::string myName = toLowerStr(getCurrentUsername());
-            if (myName.empty()) myName = toLowerStr(OVson::getRealLocalUsername(true));
-            if (myName.empty()) myName = toLowerStr(OVson::g_localName);
-
+            const std::string myName = myLowerName();
             std::vector<std::string> visibleUsers;
 
-            size_t usersPos = json.find("\"users\":");
-            if (usersPos != std::string::npos) {
-                size_t openArr = json.find('[', usersPos);
-                size_t endArr = (openArr != std::string::npos) ? json.find(']', openArr) : std::string::npos;
-                if (openArr != std::string::npos && endArr != std::string::npos && endArr > openArr) {
-                    std::string arr = json.substr(openArr, endArr - openArr + 1);
-                    size_t p = 0;
-                    while ((p = arr.find("\"username\":", p)) != std::string::npos) {
-                        p += 11;
-                        while (p < arr.size() && (arr[p] == ' ' || arr[p] == '\t')) p++;
-                        if (p < arr.size() && arr[p] == '"') p++;
-                        size_t endName = arr.find('"', p);
-                        if (endName == std::string::npos) break;
-                        std::string uName = arr.substr(p, endName - p);
+            if (const Json::Value* users = Json::array(Json::find(packet, "users"))) {
+                for (const Json::Value& userObj : *users) {
+                    std::string uName;
+                    if (!Json::getString(&userObj, "username", uName)) continue;
 
-                        size_t objEnd = arr.find('}', endName);
-                        std::string sub = (objEnd != std::string::npos && objEnd > endName) ? arr.substr(endName, objEnd - endName) : "";
+                    if (jsonStr(&userObj, "status") == "offline") continue;
+                    if (s_appearOffline.load() && !myName.empty() && toLowerStr(uName) == myName) continue;
 
-                        std::string status = extractJsonString(sub, "status");
-                        if (status == "offline") {
-                            if (endName + 1 > p) p = endName + 1; else break;
-                            continue;
-                        }
-
-                        if (s_appearOffline.load() && !myName.empty() && toLowerStr(uName) == myName) {
-                            if (endName + 1 > p) p = endName + 1; else break;
-                            continue;
-                        }
-
-                        std::string rTitle = "User", rColor = "§7", nColor = "§7";
-                        bool customFound = false;
-                        {
-                            std::lock_guard<std::mutex> lock(s_ranksMutex);
-                            auto it = s_customRanks.find(toLowerStr(uName));
-                            if (it != s_customRanks.end()) {
-                                rTitle = it->second.rankTitle;
-                                rColor = it->second.rankColor;
-                                if (!it->second.nameColor.empty()) nColor = it->second.nameColor;
-                                customFound = true;
-                            }
-                        }
-
-                        if (!customFound && !sub.empty()) {
-                            std::string t = extractJsonString(sub, "title");
-                            if (t.empty()) t = extractJsonString(sub, "name");
-                            std::string c = extractJsonString(sub, "color");
-                            std::string nc = extractJsonString(sub, "nameColor");
-                            bool b = extractJsonBool(sub, "bold");
-                            bool it_flag = extractJsonBool(sub, "italic") || extractJsonBool(sub, "italics");
-                            bool u_flag = extractJsonBool(sub, "underline") || extractJsonBool(sub, "underlined");
-                            bool s_flag = extractJsonBool(sub, "strike") || extractJsonBool(sub, "strikethrough");
-                            bool k_flag = extractJsonBool(sub, "magic") || extractJsonBool(sub, "obfuscated");
-                            std::string fmt = extractJsonString(sub, "format");
-
-                            bool nb = extractJsonBool(sub, "nameBold");
-                            bool nit = extractJsonBool(sub, "nameItalic");
-                            bool nu = extractJsonBool(sub, "nameUnderline") || extractJsonBool(sub, "nameUnderlined");
-                            bool ns = extractJsonBool(sub, "nameStrike") || extractJsonBool(sub, "nameStrikethrough");
-                            bool nk = extractJsonBool(sub, "nameMagic") || extractJsonBool(sub, "nameObfuscated");
-                            std::string nfmt = extractJsonString(sub, "nameFormat");
-
-                            if (!t.empty()) rTitle = t;
-                            if (!c.empty() || b || it_flag || u_flag || s_flag || k_flag || !fmt.empty()) {
-                                rColor = buildMinecraftFormatting(c, fmt, b, it_flag, u_flag, s_flag, k_flag, "\xC2\xA7" "b");
-                            }
-                            if (!nc.empty() || nb || nit || nu || ns || nk || !nfmt.empty()) {
-                                nColor = buildMinecraftFormatting(nc, nfmt, nb, nit, nu, ns, nk, "\xC2\xA7" "7");
-                            }
-                        }
-
-                        std::string item;
-                        if (!rTitle.empty() && rTitle != "User") {
-                            item += rColor + "[" + rTitle + "] ";
-                        }
-                        item += nColor + uName;
-                        visibleUsers.push_back(item);
-
-                        if (endName + 1 > p) {
-                            p = endName + 1;
-                        } else {
-                            break;
-                        }
+                    std::string rTitle = "User", rColor = "§7", nColor = "§7";
+                    if (!lookupCustomRank(uName, rTitle, rColor, nColor)) {
+                        applyRankStyle(&userObj, rTitle, rColor, nColor);
                     }
+                    visibleUsers.push_back(rankPrefixOf(rTitle, rColor) + nColor + uName);
                 }
             }
 
@@ -1000,90 +853,27 @@ static void handleIncomingPacket(const std::string& json) {
             printToChat(oss.str());
         } else if (type == "join") {
             if (s_muted.load()) return;
-            std::string user = extractJsonString(json, "username");
-            std::string myName = toLowerStr(getCurrentUsername());
-            if (myName.empty()) myName = toLowerStr(OVson::getRealLocalUsername(true));
-            if (myName.empty()) myName = toLowerStr(OVson::g_localName);
+            std::string user = jsonStr(packet, "username");
+            const std::string myName = myLowerName();
             if (s_appearOffline.load() && !myName.empty() && toLowerStr(user) == myName) return;
 
-            int count = extractJsonInt(json, "onlineCount", 0);
+            int count = jsonInt(packet, "onlineCount", 0);
             std::string rankTitle = "User", rankColor = "§7", nameColor = "§7";
-            bool customFound = false;
-            {
-                std::lock_guard<std::mutex> lock(s_ranksMutex);
-                auto it = s_customRanks.find(toLowerStr(user));
-                if (it != s_customRanks.end()) {
-                    rankTitle = it->second.rankTitle;
-                    rankColor = it->second.rankColor;
-                    if (!it->second.nameColor.empty()) nameColor = it->second.nameColor;
-                    customFound = true;
-                }
-            }
-            if (!customFound) {
-                size_t rankPos = json.find("\"rank\":");
-                if (rankPos != std::string::npos) {
-                    std::string rankSub = json.substr(rankPos);
-                    std::string t = extractJsonString(rankSub, "title");
-                    if (t.empty()) t = extractJsonString(rankSub, "name");
-                    std::string c = extractJsonString(rankSub, "color");
-                    std::string nc = extractJsonString(rankSub, "nameColor");
-                    bool b = extractJsonBool(rankSub, "bold");
-                    bool it_flag = extractJsonBool(rankSub, "italic") || extractJsonBool(rankSub, "italics");
-                    bool u_flag = extractJsonBool(rankSub, "underline") || extractJsonBool(rankSub, "underlined");
-                    bool s_flag = extractJsonBool(rankSub, "strike") || extractJsonBool(rankSub, "strikethrough");
-                    bool k_flag = extractJsonBool(rankSub, "magic") || extractJsonBool(rankSub, "obfuscated");
-                    std::string fmt = extractJsonString(rankSub, "format");
-
-                    bool nb = extractJsonBool(rankSub, "nameBold");
-                    bool nit = extractJsonBool(rankSub, "nameItalic");
-                    bool nu = extractJsonBool(rankSub, "nameUnderline") || extractJsonBool(rankSub, "nameUnderlined");
-                    bool ns = extractJsonBool(rankSub, "nameStrike") || extractJsonBool(rankSub, "nameStrikethrough");
-                    bool nk = extractJsonBool(rankSub, "nameMagic") || extractJsonBool(rankSub, "nameObfuscated");
-                    std::string nfmt = extractJsonString(rankSub, "nameFormat");
-
-                    if (!t.empty()) rankTitle = t;
-                    if (!c.empty() || b || it_flag || u_flag || s_flag || k_flag || !fmt.empty()) {
-                        rankColor = buildMinecraftFormatting(c, fmt, b, it_flag, u_flag, s_flag, k_flag, "\xC2\xA7" "b");
-                    }
-                    if (!nc.empty() || nb || nit || nu || ns || nk || !nfmt.empty()) {
-                        nameColor = buildMinecraftFormatting(nc, nfmt, nb, nit, nu, ns, nk, "\xC2\xA7" "7");
-                    }
-                }
-            }
-            std::string rankPrefix = "";
-            if (!rankTitle.empty() && rankTitle != "User") {
-                rankPrefix = rankColor + "[" + rankTitle + "] ";
-            }
-            std::string msg = "§8[IRC] §a+ " + rankPrefix + nameColor + user + " §7joined. (§b" + std::to_string(count) + " online§7)";
+            resolveRank(user, packet, rankTitle, rankColor, nameColor);
+            std::string msg = "§8[IRC] §a+ " + rankPrefixOf(rankTitle, rankColor) + nameColor + user + " §7joined. (§b" + std::to_string(count) + " online§7)";
             printToChat(msg);
         } else if (type == "leave") {
             if (s_muted.load()) return;
-            std::string user = extractJsonString(json, "username");
-            std::string myName = toLowerStr(getCurrentUsername());
-            if (myName.empty()) myName = toLowerStr(OVson::getRealLocalUsername(true));
-            if (myName.empty()) myName = toLowerStr(OVson::g_localName);
+            std::string user = jsonStr(packet, "username");
+            const std::string myName = myLowerName();
             if (s_appearOffline.load() && !myName.empty() && toLowerStr(user) == myName) return;
 
             std::string rankTitle = "User", rankColor = "§7", nameColor = "§7";
-            bool customFound = false;
-            {
-                std::lock_guard<std::mutex> lock(s_ranksMutex);
-                auto it = s_customRanks.find(toLowerStr(user));
-                if (it != s_customRanks.end()) {
-                    rankTitle = it->second.rankTitle;
-                    rankColor = it->second.rankColor;
-                    if (!it->second.nameColor.empty()) nameColor = it->second.nameColor;
-                    customFound = true;
-                }
-            }
-            std::string rankPrefix = "";
-            if (!rankTitle.empty() && rankTitle != "User") {
-                rankPrefix = rankColor + "[" + rankTitle + "] ";
-            }
-            std::string msg = "§8[IRC] §c- " + rankPrefix + nameColor + user + " §7left.";
+            lookupCustomRank(user, rankTitle, rankColor, nameColor);
+            std::string msg = "§8[IRC] §c- " + rankPrefixOf(rankTitle, rankColor) + nameColor + user + " §7left.";
             printToChat(msg);
         } else if (type == "error") {
-            std::string err = extractJsonString(json, "message");
+            std::string err = jsonStr(packet, "message");
             if (!err.empty()) {
                 printToChat(err);
             }
@@ -1095,56 +885,46 @@ static void handleIncomingPacket(const std::string& json) {
     }
 }
 
-static bool performHandshake(HINTERNET hWs) {
-    try {
-        if (!hWs) return false;
-        std::string username = OVson::getRealLocalUsername(true);
-        if (username.empty()) username = OVson::g_localName;
-        if (username.empty()) username = "Player";
-        setCurrentUsername(username);
-        std::string uuid = "";
-
-        auto now = std::chrono::system_clock::now();
-        uint64_t timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
-
-        std::string nonce = generateNonce();
-        std::string secret = Config::getIrcSecretKey();
-        if (secret.empty()) secret = "ovson_secure_irc_2026_salt";
-
-        std::string dataToSign = username + ":" + uuid + ":" + std::to_string(timestamp) + ":" + nonce;
-        std::string hmacSig = computeHmacSha256(secret, dataToSign);
-
-        std::ostringstream oss;
-        oss << "{\"type\":\"auth\","
-            << "\"username\":\"" << escapeJson(username) << "\","
-            << "\"uuid\":\"" << escapeJson(uuid) << "\","
-            << "\"timestamp\":" << timestamp << ","
-            << "\"nonce\":\"" << nonce << "\","
-            << "\"hmac\":\"" << hmacSig << "\","
-            << "\"status\":\"" << (s_appearOffline.load() ? "offline" : "online") << "\"}";
-
-        std::string packet = oss.str();
-        DWORD err = WinHttpWebSocketSend(hWs, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
-                                         (PVOID)packet.data(), (DWORD)packet.length());
-        return (err == ERROR_SUCCESS);
-    } catch (...) {
-        return false;
-    }
+static void pingServer() {
+    ThreadTracker::spawn("IrcService.cpp:pingServer", []() {
+        try {
+            ParsedUrl pu;
+            if (!parseWsUrl(Config::getIrcServerUrl(), pu)) return;
+            HINTERNET hS = WinHttpOpen(L"OVson-IRC-Client/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+            if (!hS) return;
+            WinHttpSetTimeouts(hS, 10000, 10000, 15000, 15000);
+            HINTERNET hC = WinHttpConnect(hS, pu.host.c_str(), pu.port, 0);
+            HINTERNET hR = hC ? WinHttpOpenRequest(hC, L"GET", L"/health", nullptr, WINHTTP_NO_REFERER,
+                                                   WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                                   pu.isSecure ? WINHTTP_FLAG_SECURE : 0) : nullptr;
+            bool ok = hR && WinHttpSendRequest(hR, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+                      WinHttpReceiveResponse(hR, nullptr);
+            if (!ok) Logger::info("[IrcService] Keep-awake request failed (%lu).", GetLastError());
+            if (hR) WinHttpCloseHandle(hR);
+            if (hC) WinHttpCloseHandle(hC);
+            WinHttpCloseHandle(hS);
+        } catch (...) {}
+    });
 }
 
 static void senderLoop(uint64_t myGen) {
     try {
         Logger::info("[IrcService] Sender thread %llu started.", myGen);
+        auto lastPing = std::chrono::steady_clock::now();
         while (s_running.load() && s_sessionGen.load() == myGen) {
             std::string packet;
             {
                 std::unique_lock<std::mutex> lock(s_sendMutex);
-                s_sendCv.wait(lock, [myGen] {
-                    return !s_running.load() || s_sessionGen.load() != myGen || 
+                s_sendCv.wait_for(lock, std::chrono::minutes(1), [myGen] {
+                    return !s_running.load() || s_sessionGen.load() != myGen ||
                            (!s_sendQueue.empty() && s_connected.load());
                 });
 
                 if (!s_running.load() || s_sessionGen.load() != myGen) break;
+                auto now = std::chrono::steady_clock::now();
+                if (!s_connected.load()) lastPing = now;
+                else if (now - lastPing >= std::chrono::minutes(10)) { lastPing = now; pingServer(); }
                 if (s_sendQueue.empty() || !s_connected.load()) continue;
 
                 packet = std::move(s_sendQueue.front());
@@ -1177,6 +957,11 @@ static void workerLoop(uint64_t myGen) {
         while (s_running.load() && s_sessionGen.load() == myGen) {
             if (!Config::isIrcEnabled()) {
                 interruptibleSleep(1, myGen);
+                continue;
+            }
+
+            if (GetTickCount64() < s_authRetryAfter.load()) {
+                interruptibleSleep(2, myGen);
                 continue;
             }
 
@@ -1288,22 +1073,7 @@ static void workerLoop(uint64_t myGen) {
                 continue;
             }
 
-            Logger::info("[IrcService] WebSocket connected successfully! Performing auth handshake...");
-
-            bool handshakeOk = false;
-            {
-                std::lock_guard<std::recursive_mutex> lock(s_handleMutex);
-                if (s_hWebSocket) {
-                    handshakeOk = performHandshake(s_hWebSocket);
-                }
-            }
-
-            if (!handshakeOk) {
-                Logger::error("[IrcService] Handshake send failed.");
-                closeHandles();
-                interruptibleSleep(3, myGen);
-                continue;
-            }
+            Logger::info("[IrcService] WebSocket connected; waiting for the account challenge...");
 
             std::vector<char> recvBuffer(8192);
             std::string accumulatedMessage;
@@ -1319,7 +1089,7 @@ static void workerLoop(uint64_t myGen) {
 
                 DWORD bytesRead = 0;
                 WINHTTP_WEB_SOCKET_BUFFER_TYPE bufType;
-                
+
                 HINTERNET wsHandle = nullptr;
                 {
                     std::lock_guard<std::recursive_mutex> lock(s_handleMutex);
@@ -1562,7 +1332,7 @@ void sendMessage(const std::string& text) {
         {
             std::lock_guard<std::mutex> lock(s_sendMutex);
             if (s_sendQueue.size() >= 100) {
-                s_sendQueue.pop(); // discard oldest if flooded
+                s_sendQueue.pop();
             }
             s_sendQueue.push(packet);
         }
@@ -1631,7 +1401,7 @@ void requestUserList() {
 
 void fetchCustomRanksFromUrl(const std::string& url) {
     if (url.empty()) return;
-    std::thread([url]() {
+    ThreadTracker::spawn("IrcService.cpp:1377", [url]() {
         try {
             ParsedUrl pu;
             if (!parseWsUrl(url, pu)) return;
@@ -1671,7 +1441,7 @@ void fetchCustomRanksFromUrl(const std::string& url) {
             WinHttpCloseHandle(hC);
             WinHttpCloseHandle(hS);
         } catch (...) {}
-    }).detach();
+    });
 }
 
 void syncCustomRanks() {
@@ -1681,4 +1451,4 @@ void syncCustomRanks() {
     }
 }
 
-} // namespace IrcService
+}

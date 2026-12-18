@@ -29,4 +29,10 @@ void drawRoundedOutline(float x, float y, float w, float h, float radius,
                         float alphaOverride = -1.0f);
 
 DWORD lerpColor(DWORD c1, DWORD c2, float t);
+
+void drawSoftShadow(float x, float y, float w, float h, float radius,
+                    float spread, float alpha);
+void drawTexturedRoundedRect(float x, float y, float w, float h, float radius,
+                             float alpha);
+void uploadMipmappedRGBA(const unsigned char *rgba, int w, int h);
 } // namespace RenderUtils

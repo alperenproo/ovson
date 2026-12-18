@@ -5,16 +5,22 @@
 #include <vector>
 
 namespace Hypixel {
-inline int calculateNetworkLevel(double exp) {
+inline double calculateExactNetworkLevel(double exp) {
   if (exp <= 0.0)
-    return 1;
-  return (int)std::floor((std::sqrt(2.0 * exp + 30625.0) / 50.0) - 2.5);
+    return 1.0;
+  return (std::sqrt(2.0 * exp + 30625.0) / 50.0) - 2.5;
+}
+inline int calculateNetworkLevel(double exp) {
+  return (int)std::floor(calculateExactNetworkLevel(exp));
 }
 struct PlayerStats {
   std::string tagsDisplay;
   std::string uuid;
   std::string displayName;
   int networkLevel = 0;
+  double networkLevelExact = 0.0;
+  int achievementPoints = 0;
+  long long karma = 0;
   int bedwarsStar = 0;
   int bedwarsFinalKills = 0;
   int bedwarsFinalDeaths = 0;
@@ -35,6 +41,7 @@ struct PlayerStats {
   bool isFresh = false;
   bool isFetched = false;
   bool areTagsFetched = false;
+  bool isPartial = false;  // shown while its ping or tags are still being fetched
   std::vector<std::string> rawTags;
 
   std::string prefix;

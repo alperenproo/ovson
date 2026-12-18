@@ -1,5 +1,8 @@
 #pragma once
+#include "SafeGuard.h"
 #include <atomic>
+#include <thread>
+#include <utility>
 #include <windows.h>
 
 namespace ThreadTracker {
@@ -26,5 +29,25 @@ namespace ThreadTracker {
             Sleep(10);
             retries++;
         }
+    }
+
+    template <class Fn>
+    bool spawn(const char *name, Fn &&fn, int maxActive = 64) {
+        if (shouldStop()) return false;
+        if (g_activeThreads.load() >= maxActive) return false;
+        increment();
+        try {
+            std::thread([name, task = std::forward<Fn>(fn)]() mutable {
+                SafeGuard::installSehTranslator();
+                SafeGuard::run(name, [&]() {
+                    if (!shouldStop()) task();
+                });
+                decrement();
+            }).detach();
+        } catch (...) {
+            decrement();  // could not create the thread
+            return false;
+        }
+        return true;
     }
 }

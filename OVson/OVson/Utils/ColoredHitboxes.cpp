@@ -1,4 +1,6 @@
 #include "ColoredHitboxes.h"
+#include "../Logic/TabNames.h"
+#include "../Logic/TeamColors.h"
 #include "../Java.h"
 #include "../Config/Config.h"
 #include "../SDK/McAccess.h"
@@ -50,7 +52,7 @@ uint32_t getTeamColorArgb(const std::string& team) {
     if (s.find("yellow") != std::string::npos || s == "e" || s == "§e" || s == "&e") return 0xFFFFFF55;
     if (s.find("aqua") != std::string::npos || s.find("cyan") != std::string::npos || s == "b" || s == "3" || s == "§b" || s == "&b") return 0xFF55FFFF;
     if (s.find("pink") != std::string::npos || s == "d" || s == "5" || s == "§d" || s == "&d") return 0xFFFF55FF;
-    if (s.find("gray") != std::string::npos || s.find("grey") != std::string::npos || s == "7" || s == "§7" || s == "&7") return 0xFFAAAAAA;
+    if (s.find("gray") != std::string::npos || s.find("grey") != std::string::npos || s == "7" || s == "§7" || s == "&7") return 0xFF555555;  // dark gray: light gray reads as white on a hitbox
     if (s.find("white") != std::string::npos || s == "f" || s == "§f" || s == "&f") return 0xFFFFFFFE;
 
     for (size_t i = 0; i + 1 < team.size(); ++i) {
@@ -69,7 +71,7 @@ uint32_t getTeamColorArgb(const std::string& team) {
                 case '4': return 0xFFAA0000;
                 case '5': return 0xFFAA00AA;
                 case '6': return 0xFFFFAA00;
-                case '7': return 0xFFAAAAAA;
+                case '7': return 0xFF555555;
                 case '8': return 0xFF555555;
                 case '9': return 0xFF5555FF;
                 case 'a': return 0xFF55FF55;
@@ -168,12 +170,18 @@ static bool isRankPrefix(const std::string& str) {
     return false;
 }
 
+static jclass lookupClass(JNIEnv* env, jobject obj, const char* className, jclass fallback) {
+    jclass c = lc->GetClass(className);
+    return (c && env->IsInstanceOf(obj, c)) ? c : fallback;
+}
+
 std::string getEntityPlayerName(JNIEnv* env, jobject entity, jclass entClass) {
     if (!env || !entity || !entClass || !lc) return "";
+    jclass entityCls = lookupClass(env, entity, "net.minecraft.entity.Entity", entClass);
 
-    jmethodID getName = lc->GetMethodID(entClass, "getName", "()Ljava/lang/String;", "func_70005_c_", "e_");
+    jmethodID getName = lc->GetMethodID(entityCls, "getName", "()Ljava/lang/String;", "func_70005_c_", "e_");
     if (!getName) {
-        getName = lc->GetMethodID(entClass, "getCommandSenderName", "()Ljava/lang/String;", "func_70005_c_", "e_");
+        getName = lc->GetMethodID(entityCls, "getCommandSenderName", "()Ljava/lang/String;", "func_70005_c_", "e_");
     }
     if (getName) {
         jstring jName = (jstring)env->CallObjectMethod(entity, getName);
@@ -181,41 +189,43 @@ std::string getEntityPlayerName(JNIEnv* env, jobject entity, jclass entClass) {
             env->ExceptionClear();
         } else if (jName) {
             const char* chars = env->GetStringUTFChars(jName, nullptr);
+            std::string n;
             if (chars) {
-                std::string n = chars;
+                n = chars;
                 env->ReleaseStringUTFChars(jName, chars);
-                env->DeleteLocalRef(jName);
-                if (!n.empty()) return n;
             }
             env->DeleteLocalRef(jName);
+            if (!n.empty()) return OVson::TabNames::fullName(n);
         }
     }
 
-    jmethodID getCustomName = lc->GetMethodID(entClass, "getCustomNameTag", "()Ljava/lang/String;", "func_96094_a", "aO_");
+    jmethodID getCustomName = lc->GetMethodID(entityCls, "getCustomNameTag", "()Ljava/lang/String;", "func_96094_a", "aO_");
     if (getCustomName) {
         jstring jName = (jstring)env->CallObjectMethod(entity, getCustomName);
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
         } else if (jName) {
             const char* chars = env->GetStringUTFChars(jName, nullptr);
+            std::string n;
             if (chars) {
-                std::string n = chars;
+                n = chars;
                 env->ReleaseStringUTFChars(jName, chars);
-                env->DeleteLocalRef(jName);
-                if (!n.empty()) return n;
             }
             env->DeleteLocalRef(jName);
+            if (!n.empty()) return n;
         }
     }
 
-    jmethodID getGameProfile = lc->GetMethodID(entClass, "getGameProfile",
+    jclass playerCls = lc->GetClass("net.minecraft.entity.player.EntityPlayer");
+    if (!playerCls || !env->IsInstanceOf(entity, playerCls)) return "";
+    jmethodID getGameProfile = lc->GetMethodID(playerCls, "getGameProfile",
         "()Lcom/mojang/authlib/GameProfile;", "func_146103_bH", "cd", "()Lcom/mojang/authlib/GameProfile;");
     if (!getGameProfile) {
-        getGameProfile = lc->GetMethodID(entClass, "getGameProfile",
+        getGameProfile = lc->GetMethodID(playerCls, "getGameProfile",
             "()Lcom/mojang/authlib/GameProfile;", "func_146103_bH", "bH", "()Lcom/mojang/authlib/GameProfile;");
     }
     if (!getGameProfile) {
-        getGameProfile = lc->GetMethodID(entClass, "getGameProfile",
+        getGameProfile = lc->GetMethodID(playerCls, "getGameProfile",
             "()Lcom/mojang/authlib/GameProfile;", "func_146103_bH", "cf", "()Lcom/mojang/authlib/GameProfile;");
     }
     if (getGameProfile) {
@@ -232,14 +242,16 @@ std::string getEntityPlayerName(JNIEnv* env, jobject entity, jclass entClass) {
                     env->ExceptionClear();
                 } else if (gpName) {
                     const char* chars = env->GetStringUTFChars(gpName, nullptr);
+                    std::string n;
                     if (chars) {
-                        std::string n = chars;
+                        n = chars;
                         env->ReleaseStringUTFChars(gpName, chars);
-                        env->DeleteLocalRef(gpName);
-                        env->DeleteLocalRef(profile);
-                        if (!n.empty()) return n;
                     }
                     env->DeleteLocalRef(gpName);
+                    if (!n.empty()) {
+                        env->DeleteLocalRef(profile);
+                        return n;
+                    }
                 }
             }
             env->DeleteLocalRef(profile);
@@ -288,66 +300,24 @@ uint32_t resolvePlayerTeamColor(JNIEnv* env, jobject entity) {
 
 
     {
-        jclass epCls = lc->GetClass("net.minecraft.entity.player.EntityPlayer");
-        if (epCls && env->IsInstanceOf(entity, epCls)) {
-            jfieldID f_inv = lc->GetFieldID(epCls, "inventory", "Lnet/minecraft/entity/player/InventoryPlayer;", "field_71071_by", "bi", "Lwm;");
-            jclass ipCls = lc->GetClass("net.minecraft.entity.player.InventoryPlayer");
-            jfieldID f_armor = lc->GetFieldID(ipCls, "armorInventory", "[Lnet/minecraft/item/ItemStack;", "field_70460_b", "b", "[Lzx;");
-            jclass isCls = lc->GetClass("net.minecraft.item.ItemStack");
-            jmethodID m_getItem = lc->GetMethodID(isCls, "getItem", "()Lnet/minecraft/item/Item;", "func_77973_b", "b", "()Lzw;");
-            jclass iaCls = lc->GetClass("net.minecraft.item.ItemArmor");
-            jmethodID m_getColor = lc->GetMethodID(iaCls, "getColor", "(Lnet/minecraft/item/ItemStack;)I", "func_82814_b", "b", "(Lzx;)I");
-
-            if (f_inv && ipCls && f_armor && isCls && m_getItem && iaCls && m_getColor) {
-                jobject inv = env->GetObjectField(entity, f_inv);
-                if (inv) {
-                    jobjectArray armor = (jobjectArray)env->GetObjectField(inv, f_armor);
-                    if (armor) {
-                        if (env->GetArrayLength(armor) >= 4) {
-                            jobject helmet = env->GetObjectArrayElement(armor, 3);
-                            if (helmet) {
-                                jobject item = env->CallObjectMethod(helmet, m_getItem);
-                                env->ExceptionClear();
-                                if (item && env->IsInstanceOf(item, iaCls)) {
-                                    int color = env->CallIntMethod(item, m_getColor, helmet);
-                                    env->ExceptionClear();
-                                    std::string hTeam = OVson::closestTeamColor(color);
-                                    if (!hTeam.empty() && OVson::isRealBedwarsTeam(hTeam)) {
-                                        OVson::setTeamColorSticky(playerName, hTeam, true);
-                                        uint32_t c = getTeamColorArgb(hTeam);
-                                        if (c != 0xFFFFFFFF && c != 0) {
-                                            if (item) env->DeleteLocalRef(item);
-                                            env->DeleteLocalRef(helmet);
-                                            env->DeleteLocalRef(armor);
-                                            env->DeleteLocalRef(inv);
-                                            HitboxDebug::log("[RESOLVE-DEBUG] Player '%s' resolved via Helmet: '%s'", playerName.c_str(), hTeam.c_str());
-                                            return cacheAndReturn(c & 0xFFFFFF, true, "Leather Helmet");
-                                        }
-                                    }
-                                }
-                                if (item) env->DeleteLocalRef(item);
-                                env->DeleteLocalRef(helmet);
-                            }
-                        }
-                        env->DeleteLocalRef(armor);
-                    }
-                    env->DeleteLocalRef(inv);
-                }
-            }
+        const std::string armorTeam = OVson::teamFromLeatherArmor(env, entity);
+        if (!armorTeam.empty()) {
+            OVson::setTeamColorSticky(playerName, armorTeam, true);
+            HitboxDebug::log("[RESOLVE-DEBUG] Player '%s' resolved via Helmet: '%s'", playerName.c_str(), armorTeam.c_str());
+            return cacheAndReturn(getTeamColorArgb(armorTeam) & 0xFFFFFF, true, "Leather Armor");
         }
     }
 
     {
-        std::lock_guard<std::recursive_mutex> lock(OVson::g_statsMutex);
-        auto it = OVson::g_playerTeamColor.find(playerName);
-        if (it != OVson::g_playerTeamColor.end() && !it->second.empty()) {
-            uint32_t c = getTeamColorArgb(it->second);
+        const std::string exactTeam = OVson::teamColors().get(playerName);
+        if (!exactTeam.empty()) {
+            uint32_t c = getTeamColorArgb(exactTeam);
             if (c != 0xFFFFFFFF && c != 0) {
-                HitboxDebug::log("[RESOLVE-DEBUG] Player '%s' resolved via Tab/Team Map (exact: '%s')", playerName.c_str(), it->second.c_str());
+                HitboxDebug::log("[RESOLVE-DEBUG] Player '%s' resolved via Tab/Team Map (exact: '%s')", playerName.c_str(), exactTeam.c_str());
                 return cacheAndReturn(c & 0xFFFFFF, true, "Tab/Team Map");
             }
         }
-        for (const auto& kv : OVson::g_playerTeamColor) {
+        for (const auto& kv : OVson::teamColors().snapshot()) {
             if (iequals(kv.first, playerName) && !kv.second.empty()) {
                 uint32_t c = getTeamColorArgb(kv.second);
                 if (c != 0xFFFFFFFF && c != 0) {
@@ -388,10 +358,11 @@ uint32_t resolvePlayerTeamColor(JNIEnv* env, jobject entity) {
         }
     }
 
-    jmethodID getTeam = lc->GetMethodID(entClass, "getTeam",
+    jclass livingCls = lookupClass(env, entity, "net.minecraft.entity.EntityLivingBase", entClass);
+    jmethodID getTeam = lc->GetMethodID(livingCls, "getTeam",
         "()Lnet/minecraft/scoreboard/Team;", "func_96124_cp", "bO", "()Lauq;");
     if (!getTeam) {
-        getTeam = lc->GetMethodID(entClass, "getTeam",
+        getTeam = lc->GetMethodID(livingCls, "getTeam",
             "()Lnet/minecraft/scoreboard/Team;", "func_96124_cp", "bP", "()Lauq;");
     }
     if (getTeam) {
@@ -400,10 +371,11 @@ uint32_t resolvePlayerTeamColor(JNIEnv* env, jobject entity) {
             env->ExceptionClear();
         } else if (teamObj) {
             jclass teamClass = env->GetObjectClass(teamObj);
-            jmethodID getColorPrefix = lc->GetMethodID(teamClass, "getColorPrefix",
+            jclass teamLookup = lookupClass(env, teamObj, "net.minecraft.scoreboard.ScorePlayerTeam", teamClass);
+            jmethodID getColorPrefix = lc->GetMethodID(teamLookup, "getColorPrefix",
                 "()Ljava/lang/String;", "func_96668_e", "e", "()Ljava/lang/String;");
-            if (!getColorPrefix) getColorPrefix = lc->GetMethodID(teamClass, "getColorPrefix", "()Ljava/lang/String;", "func_96668_e", "c");
-            if (!getColorPrefix) getColorPrefix = lc->GetMethodID(teamClass, "getColorPrefix", "()Ljava/lang/String;", "func_96668_e", "d");
+            if (!getColorPrefix) getColorPrefix = lc->GetMethodID(teamLookup, "getColorPrefix", "()Ljava/lang/String;", "func_96668_e", "c");
+            if (!getColorPrefix) getColorPrefix = lc->GetMethodID(teamLookup, "getColorPrefix", "()Ljava/lang/String;", "func_96668_e", "d");
             if (getColorPrefix) {
                 jstring jPrefix = (jstring)env->CallObjectMethod(teamObj, getColorPrefix);
                 if (env->ExceptionCheck()) {
@@ -428,7 +400,7 @@ uint32_t resolvePlayerTeamColor(JNIEnv* env, jobject entity) {
                 }
             }
 
-            jmethodID getTeamName = lc->GetMethodID(teamClass, "getRegisteredName",
+            jmethodID getTeamName = lc->GetMethodID(teamLookup, "getRegisteredName",
                 "()Ljava/lang/String;", "func_96661_b", "b", "()Ljava/lang/String;");
             if (getTeamName) {
                 jstring jTName = (jstring)env->CallObjectMethod(teamObj, getTeamName);
@@ -457,7 +429,8 @@ uint32_t resolvePlayerTeamColor(JNIEnv* env, jobject entity) {
         }
     }
 
-    jmethodID getDisplayName = lc->GetMethodID(entClass, "getDisplayName",
+    jclass entityCls = lookupClass(env, entity, "net.minecraft.entity.Entity", entClass);
+    jmethodID getDisplayName = lc->GetMethodID(entityCls, "getDisplayName",
         "()Lnet/minecraft/util/IChatComponent;", "func_145748_c_", "f_", "()Leu;");
     if (getDisplayName) {
         jobject chatComp = env->CallObjectMethod(entity, getDisplayName);
@@ -465,7 +438,8 @@ uint32_t resolvePlayerTeamColor(JNIEnv* env, jobject entity) {
             env->ExceptionClear();
         } else if (chatComp) {
             jclass ccClass = env->GetObjectClass(chatComp);
-            jmethodID getFormatted = lc->GetMethodID(ccClass, "getFormattedText",
+            jclass ccLookup = lookupClass(env, chatComp, "net.minecraft.util.IChatComponent", ccClass);
+            jmethodID getFormatted = lc->GetMethodID(ccLookup, "getFormattedText",
                 "()Ljava/lang/String;", "func_150254_d", "d", "()Ljava/lang/String;");
             env->DeleteLocalRef(ccClass);
             if (getFormatted) {
@@ -607,7 +581,7 @@ uint32_t resolveBoxColor(JNIEnv* env, jobject bb, uint32_t originalColor) {
         s_fvX = lc->GetFieldID(rmCls, "renderPosX", "D", "field_78725_b", "o");
         s_fvY = lc->GetFieldID(rmCls, "renderPosY", "D", "field_78726_c", "p");
         s_fvZ = lc->GetFieldID(rmCls, "renderPosZ", "D", "field_78723_d", "q");
-        if (!s_fvZ) s_fvZ = lc->GetFieldID(rmCls, "viewerPosZ", "D", "field_78728_n", "q");
+        if (!s_fvZ) s_fvZ = lc->GetFieldID(rmCls, "viewerPosZ", "D", "field_78728_n", "j");
         env->DeleteLocalRef(rmCls);
     }
 

@@ -18,6 +18,7 @@
 #include "Chat/Commands.h"
 #include "Config/Config.h"
 #include "Render/RenderHook.h"
+#include "ClickGUI/ClickGUI.h"
 #include "Render/TextureLoader.h"
 #include "Plugins/PluginLoader.h"
 #include "Chat/ChatAPI_Bridge.h"
@@ -29,6 +30,8 @@
 #include "Logic/Bedwars/BedwarsRuntime.h"
 #include "Logic/NickRoll/NickRollRuntime.h"
 #include "Utils/Logger.h"
+#include "Utils/OneClientProbe.h"
+#include "Utils/Remap.h"
 #include <ShlObj.h>
 #include "Utils/ReplaySpammer.h"
 #include "Utils/SafeGuard.h"
@@ -138,7 +141,42 @@ void init(void *instance) {
     Logger::info("OVson initialized");
     Logger::info("=== BUILD MARKER: loader-detect-v1 ===");
 
+    const bool oneClient = OneClientProbe::isOneClient();
+    if (oneClient) {
+      SafeGuard::installSehTranslator();
+      SafeGuard::run("dllmain/Remap", []() { Remap::initialize(lc->getEnv()); });
+    }
+
     lc->GetLoadedClasses();
+
+    if (oneClient) {
+      SafeGuard::run("dllmain/OneClientProbe", []() { OneClientProbe::run(); });
+      if (Remap::active()) {
+        Logger::info("[OneClient] support on: names translated through Fabric's resolver");
+      }
+    }
+
+    if (oneClient && !Remap::active()) {
+      while (!(g_uninjectEvent && WaitForSingleObject(g_uninjectEvent, 0) == WAIT_OBJECT_0) &&
+             !(g_uninjectEventGlobal && WaitForSingleObject(g_uninjectEventGlobal, 0) == WAIT_OBJECT_0)) {
+        Sleep(100);
+      }
+      Logger::info("[OneClientProbe] uninjected");
+      if (g_sharedFlag) InterlockedExchange((LONG *)g_sharedFlag, 0);
+      for (HANDLE *h : {&g_aliveEvent, &g_uninjectEvent, &g_uninjectEventGlobal}) {
+        if (*h) {
+          CloseHandle(*h);
+          *h = nullptr;
+        }
+      }
+      try {
+        lc->Cleanup();
+      } catch (...) {
+      }
+      Logger::shutdown();
+      ExitThread(0);
+    }
+
     Config::initialize(static_cast<HMODULE>(instance));
     BedDefense::TextureLoader::setModule(static_cast<HMODULE>(instance));
     OVson::Bedwars::Configuration::initialize();
@@ -243,6 +281,7 @@ void init(void *instance) {
       const int uninjectKey = Config::getUninjectKey();
       if (Config::isUninjectKeyEnabled() && uninjectKey > 0 &&
           !Config::isUninjectCheckSuppressed() &&
+          !Render::ClickGUI::isTextFocused() &&
           (GetAsyncKeyState(uninjectKey) & 0x8000)) {
         if (foregroundIsGame()) {
           isKeyDown = true;
@@ -333,13 +372,10 @@ void init(void *instance) {
         }
       }
       SafeGuard::installSehTranslator();
-      SafeGuard::run("dllmain/OVson::poll",  []() { OVson::poll(); });
-      SafeGuard::run("dllmain/RenderHook::poll",
-                     []() { RenderHook::poll(); });
       SafeGuard::run("dllmain/DiscordManager::update", []() {
         Services::DiscordManager::getInstance()->update();
       });
-      Sleep(5);
+      Sleep(20);
     }
   }
 

@@ -4,7 +4,9 @@
 #include "../Logic/StatsTracker.h"
 #include "../Render/FontRenderer.h"
 #include "../Render/RenderUtils.h"
+#include "../Utils/GlGuard.h"
 #include "../Utils/Logger.h"
+#include "../Utils/Perf.h"
 #include "../Utils/ThreadTracker.h"
 #include <iomanip>
 #include <psapi.h>
@@ -23,6 +25,8 @@ static FontRenderer s_font;
 void render(void *hdc, int screenWidth, int screenHeight) {
   if (!Config::isTechEnabled())
     return;
+
+  GlGuard::GlTextureGuard _gTex;
 
   if (!s_font.isInitialized()) {
     s_font.init((HDC)hdc);
@@ -48,10 +52,10 @@ void render(void *hdc, int screenWidth, int screenHeight) {
   if (now - s_lastFpsUpdate > 500) {
     jclass mcCls = lc->GetClass("net.minecraft.client.Minecraft");
     if (mcCls) {
-      jmethodID m_getFps = env->GetStaticMethodID(mcCls, "getDebugFPS", "()I");
+      jmethodID m_getFps = Remap::staticMethodID(env, mcCls, "getDebugFPS", "()I");
       if (env->ExceptionCheck()) {
         env->ExceptionClear();
-        m_getFps = env->GetStaticMethodID(mcCls, "func_175610_ah", "()I");
+        m_getFps = Remap::staticMethodID(env, mcCls, "func_175610_ah", "()I");
       }
       if (env->ExceptionCheck()) {
         env->ExceptionClear();
@@ -92,7 +96,8 @@ void render(void *hdc, int screenWidth, int screenHeight) {
   glPushMatrix();
   glLoadIdentity();
 
-  glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT);
+  glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_TEXTURE_BIT |
+               GL_CURRENT_BIT);
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_LIGHTING);
   glDisable(GL_ALPHA_TEST);
@@ -159,12 +164,11 @@ void render(void *hdc, int screenWidth, int screenHeight) {
                   "7FPS: \xC2\xA7"
                   "f" +
                   std::to_string(fps));
+  for (const std::string &perfLine : Perf::summary())
+    lines.push_back(perfLine);
 
   float width = 140;
   float height = (float)lines.size() * 12 + 8;
-  // really unnecessary
-  // RenderUtils::drawRect(x, y, width, height, 0xAA0F172A);
-  // RenderUtils::drawRect(x, y, width, 1.5f, 0xFF6366F1);
 
   glEnable(GL_TEXTURE_2D);
   glColor4f(1.0f, 1.0f, 1.0f, 1.0f);

@@ -3,6 +3,7 @@
 #include "../Config/Config.h"
 #include "../Logic/StatsTracker.h"
 #include "../Net/Http.h"
+#include "../Utils/Json.h"
 #include "../Render/NotificationManager.h"
 #include "../Utils/Logger.h"
 #include "../Utils/SafeGuard.h"
@@ -22,19 +23,32 @@ static std::mutex g_cacheMutex;
 static const size_t MAX_CACHE_SIZE = 200;
 static const int CACHE_EXPIRY_SECONDS = 300;
 
-static bool findJsonString(const std::string &json, const char *key,
-                           std::string &out) {
-  std::string pat = std::string("\"") + key + "\"";
-  size_t k = json.find(pat);
-  if (k == std::string::npos)
+static bool parseBlacklist(const std::string &body, PlayerTags &result) {
+  const auto doc = Json::parse(body);
+  const Json::Value *root = Json::root(doc);
+  bool success = false;
+  if (!Json::findBool(root, "success", success) || !success)
     return false;
-  size_t q1 = json.find('"', json.find(':', k));
-  if (q1 == std::string::npos)
-    return false;
-  size_t q2 = json.find('"', q1 + 1);
-  if (q2 == std::string::npos)
-    return false;
-  out = json.substr(q1 + 1, q2 - (q1 + 1));
+
+  const Json::Value *blacklist = Json::object(Json::find(root, "blacklist"));
+  bool tagged = false;
+  if (Json::getBool(blacklist, "tagged", tagged) && tagged) {
+    std::string reportType, tooltip;
+    Json::getString(blacklist, "report_type", reportType);
+    Json::getString(blacklist, "tooltip", tooltip);
+
+    size_t parenPos = tooltip.rfind('(');
+    if (parenPos != std::string::npos &&
+        tooltip.find("by", parenPos) != std::string::npos) {
+      tooltip = tooltip.substr(0, parenPos);
+      while (!tooltip.empty() && isspace((unsigned char)tooltip.back()))
+        tooltip.pop_back();
+    }
+
+    if (reportType.empty())
+      reportType = "Seraph Blacklist";
+    result.tags.push_back({reportType, tooltip});
+  }
   return true;
 }
 
@@ -138,36 +152,7 @@ std::optional<PlayerTags> getPlayerTags(const std::string &username,
     PlayerTags result;
     result.uuid = lowerUuid;
 
-    if (ok && !body.empty() &&
-        body.find("\"success\":true") != std::string::npos) {
-      size_t blacklistPos = body.find("\"blacklist\"");
-      if (blacklistPos != std::string::npos) {
-        std::string blacklistSection = body.substr(blacklistPos);
-        size_t endPos = blacklistSection.find("},");
-        if (endPos == std::string::npos)
-          endPos = blacklistSection.find("}");
-        if (endPos != std::string::npos) {
-          blacklistSection = blacklistSection.substr(0, endPos + 1);
-        }
-
-        if (blacklistSection.find("\"tagged\":true") != std::string::npos) {
-          std::string reportType, tooltip;
-          findJsonString(blacklistSection, "report_type", reportType);
-          findJsonString(blacklistSection, "tooltip", tooltip);
-
-          size_t parenPos = tooltip.rfind('(');
-          if (parenPos != std::string::npos &&
-              tooltip.find("by", parenPos) != std::string::npos) {
-            tooltip = tooltip.substr(0, parenPos);
-            while (!tooltip.empty() && isspace(tooltip.back()))
-              tooltip.pop_back();
-          }
-
-          if (reportType.empty())
-            reportType = "Seraph Blacklist";
-          result.tags.push_back({reportType, tooltip});
-        }
-      }
+    if (ok && !body.empty() && parseBlacklist(body, result)) {
       {
         std::lock_guard<std::mutex> lock(g_cacheMutex);
         pruneCacheLocked();
@@ -227,36 +212,7 @@ std::optional<PlayerTags> getPlayerTags(const std::string &username,
       PlayerTags result;
       result.uuid = lowerUuid;
 
-      if (ok && !body.empty() &&
-          body.find("\"success\":true") != std::string::npos) {
-        size_t blacklistPos = body.find("\"blacklist\"");
-        if (blacklistPos != std::string::npos) {
-          std::string blacklistSection = body.substr(blacklistPos);
-          size_t endPos = blacklistSection.find("},");
-          if (endPos == std::string::npos)
-            endPos = blacklistSection.find("}");
-          if (endPos != std::string::npos) {
-            blacklistSection = blacklistSection.substr(0, endPos + 1);
-          }
-
-          if (blacklistSection.find("\"tagged\":true") != std::string::npos) {
-            std::string reportType, tooltip;
-            findJsonString(blacklistSection, "report_type", reportType);
-            findJsonString(blacklistSection, "tooltip", tooltip);
-
-            size_t parenPos = tooltip.rfind('(');
-            if (parenPos != std::string::npos &&
-                tooltip.find("by", parenPos) != std::string::npos) {
-              tooltip = tooltip.substr(0, parenPos);
-              while (!tooltip.empty() && isspace(tooltip.back()))
-                tooltip.pop_back();
-            }
-
-            if (reportType.empty())
-              reportType = "Seraph Blacklist";
-            result.tags.push_back({reportType, tooltip});
-          }
-        }
+      if (ok && !body.empty() && parseBlacklist(body, result)) {
         {
           std::lock_guard<std::mutex> lock(g_cacheMutex);
           pruneCacheLocked();

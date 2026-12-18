@@ -3,6 +3,7 @@
 #include "../Config/Config.h"
 #include "../Logic/StatsTracker.h"
 #include "../Net/Http.h"
+#include "../Utils/Json.h"
 #include "../Render/NotificationManager.h"
 #include "../Utils/Logger.h"
 #include "../Utils/SafeGuard.h"
@@ -26,64 +27,28 @@ static std::mutex g_cacheMutex;
 static const size_t MAX_CACHE_SIZE = 200;
 static const int CACHE_EXPIRY_SECONDS = 300;
 
-static bool findJsonArray(const std::string &json, const char *key,
-                          size_t &start, size_t &end) {
-  std::string pat = std::string("\"") + key + "\"";
-  size_t k = json.find(pat);
-  if (k == std::string::npos)
-    return false;
-  size_t arrStart = json.find('[', k);
-  if (arrStart == std::string::npos)
-    return false;
-  int depth = 1;
-  size_t i = arrStart + 1;
-  while (i < json.size() && depth > 0) {
-    if (json[i] == '[')
-      depth++;
-    else if (json[i] == ']')
-      depth--;
-    i++;
-  }
-  if (depth != 0)
-    return false;
-  start = arrStart;
-  end = i;
-  return true;
+static bool hasError(const Json::Value *root) {
+  const Json::Value *e = Json::find(root, "error");
+  return e && !e->is_null();
 }
 
-static bool findJsonString(const std::string &json, const char *key,
-                           std::string &out) {
-  std::string pat = std::string("\"") + key + "\"";
-  size_t k = json.find(pat);
-  if (k == std::string::npos)
+static bool parseTagsResponse(const std::string &body, PlayerTags &result) {
+  const auto doc = Json::parse(body);
+  const Json::Value *root = Json::root(doc);
+  if (!root || hasError(root))
     return false;
-  size_t q1 = json.find('"', json.find(':', k));
-  if (q1 == std::string::npos)
-    return false;
-  size_t q2 = json.find('"', q1 + 1);
-  if (q2 == std::string::npos)
-    return false;
-  out = json.substr(q1 + 1, q2 - (q1 + 1));
-  return true;
-}
-
-static std::vector<Tag> parseTags(const std::string &arrJson) {
-  std::vector<Tag> tags;
-  size_t pos = 0;
-  while ((pos = arrJson.find('{', pos)) != std::string::npos) {
-    size_t objEnd = arrJson.find('}', pos);
-    if (objEnd == std::string::npos)
-      break;
-    std::string obj = arrJson.substr(pos, objEnd - pos + 1);
-    Tag tag;
-    findJsonString(obj, "tag_type", tag.type);
-    findJsonString(obj, "reason", tag.reason);
-    if (!tag.type.empty()) {
-      tags.push_back(tag);
+  Json::findString(root, "uuid", result.uuid);
+  if (const Json::Value *arr = Json::array(Json::find(root, "tags"))) {
+    for (const Json::Value &obj : *arr) {
+      Tag tag;
+      Json::getString(&obj, "tag_type", tag.type);
+      Json::getString(&obj, "reason", tag.reason);
+      if (!tag.type.empty()) {
+        result.tags.push_back(tag);
+      }
     }
-    pos = objEnd + 1;
   }
-  return tags;
+  return true;
 }
 
 static void pruneCacheLocked() {
@@ -197,13 +162,7 @@ std::optional<PlayerTags> getPlayerTags(const std::string &username,
     }
 
     PlayerTags result;
-    if (ok && !body.empty() && body.find("\"error\"") == std::string::npos) {
-      findJsonString(body, "uuid", result.uuid);
-      size_t arrStart, arrEnd;
-      if (findJsonArray(body, "tags", arrStart, arrEnd)) {
-        std::string arrJson = body.substr(arrStart, arrEnd - arrStart);
-        result.tags = parseTags(arrJson);
-      }
+    if (ok && !body.empty() && parseTagsResponse(body, result)) {
       {
         std::lock_guard<std::mutex> lock(g_cacheMutex);
         pruneCacheLocked();
@@ -279,13 +238,7 @@ std::optional<PlayerTags> getPlayerTags(const std::string &username,
       bool success = false;
       std::string failReason = "Unknown";
 
-      if (ok && !body.empty() && body.find("\"error\"") == std::string::npos) {
-        findJsonString(body, "uuid", result.uuid);
-        size_t arrStart, arrEnd;
-        if (findJsonArray(body, "tags", arrStart, arrEnd)) {
-          std::string arrJson = body.substr(arrStart, arrEnd - arrStart);
-          result.tags = parseTags(arrJson);
-        }
+      if (ok && !body.empty() && parseTagsResponse(body, result)) {
         success = true;
       } else {
         if (!ok)
@@ -358,133 +311,58 @@ static void pruneMonthlyCacheLocked() {
   }
 }
 
-static bool findJsonInt64(const std::string &json, const char *key, int64_t &out) {
-  std::string pat = std::string("\"") + key + "\"";
-  size_t k = json.find(pat);
-  if (k == std::string::npos) return false;
-  size_t c = json.find(':', k);
-  if (c == std::string::npos) return false;
-  size_t end = c + 1;
-  while (end < json.size() && (json[end] == ' ' || json[end] == '\t')) ++end;
-  if (end >= json.size()) return false;
-  if (json[end] == '-' || json[end] == '+' || isdigit((unsigned char)json[end])) {
-    out = _strtoi64(json.c_str() + end, nullptr, 10);
-    return true;
+static bool extractDeltaInt(const Json::Value *delta, const char *key, int &outVal) {
+  const Json::Value *v = Json::find(delta, key);
+  if (!v)
+    return false;
+  if (v->is_object()) {
+    v = Json::member(v, "new");
+    if (!v)
+      return false;
   }
-  return false;
-}
-
-static bool extractDeltaInt(const std::string &json, const std::string &key, int &outVal) {
-  std::string needle = "\"" + key + "\"";
-  size_t k = json.find(needle);
-  if (k == std::string::npos)
-    return false;
-
-  size_t c = json.find(':', k + needle.size());
-  if (c == std::string::npos)
-    return false;
-
-  size_t p = c + 1;
-  while (p < json.size() && (json[p] == ' ' || json[p] == '\t' || json[p] == '\r' || json[p] == '\n'))
-    p++;
-  if (p >= json.size())
-    return false;
-
-  if (json[p] == '{') {
-    size_t objEnd = json.find('}', p);
-    if (objEnd == std::string::npos)
-      return false;
-    std::string inner = json.substr(p, objEnd - p + 1);
-    size_t newPos = inner.find("\"new\"");
-    if (newPos == std::string::npos)
-      return false;
-    size_t newColon = inner.find(':', newPos + 5);
-    if (newColon == std::string::npos)
-      return false;
-    size_t np = newColon + 1;
-    while (np < inner.size() && (inner[np] == ' ' || inner[np] == '\t' || inner[np] == '\r' || inner[np] == '\n'))
-      np++;
-    if (np >= inner.size() || inner[np] == 'n' /* null */) {
-      outVal = 0;
-      return true;
-    }
-    if (inner[np] == '-' || inner[np] == '+' || isdigit((unsigned char)inner[np])) {
-      outVal = (int)strtol(inner.c_str() + np, nullptr, 10);
-      return true;
-    }
-    return false;
-  }
-
-  if (json[p] == 'n' /* null */) {
+  if (v->is_null()) {
     outVal = 0;
     return true;
   }
-
-  if (json[p] == '-' || json[p] == '+' || isdigit((unsigned char)json[p])) {
-    outVal = (int)strtol(json.c_str() + p, nullptr, 10);
+  if (Json::asInt(v, outVal))
+    return true;
+  if (v->is_string()) {
+    outVal = (int)strtol(v->get_ref<const std::string &>().c_str(), nullptr, 10);
     return true;
   }
-
-  if (json[p] == '"') {
-    outVal = (int)strtol(json.c_str() + p + 1, nullptr, 10);
-    return true;
-  }
-
   return false;
 }
 
 static bool parseMonthlyResponse(const std::string &body, MonthlyStats &result) {
-  if (body.empty() || body.find("\"error\"") != std::string::npos)
+  const auto doc = Json::parse(body);
+  const Json::Value *root = Json::root(doc);
+  if (!root || hasError(root))
     return false;
 
-  size_t dPos = body.find("\"delta\"");
-  if (dPos == std::string::npos)
+  const Json::Value *delta = Json::find(root, "delta");
+  if (!delta || delta->is_null())
     return false;
-  size_t cPos = body.find(':', dPos + 7);
-  if (cPos == std::string::npos)
-    return false;
-  size_t vStart = cPos + 1;
-  while (vStart < body.size() && (body[vStart] == ' ' || body[vStart] == '\t' || body[vStart] == '\r' || body[vStart] == '\n'))
-    vStart++;
-  if (vStart >= body.size() || body[vStart] == 'n' /* null */) {
-    return false;
-  }
 
-  std::string deltaJson;
-  if (body[vStart] == '{') {
-    int depth = 1;
-    size_t i = vStart + 1;
-    while (i < body.size() && depth > 0) {
-      if (body[i] == '{') depth++;
-      else if (body[i] == '}') depth--;
-      i++;
-    }
-    if (depth == 0) {
-      deltaJson = body.substr(vStart, i - vStart);
-    } else {
-      deltaJson = body.substr(vStart);
-    }
-  } else {
-    deltaJson = body.substr(vStart);
-  }
+  Json::findString(root, "uuid", result.uuid);
+  Json::findString(root, "displayname", result.displayName);
+  Json::findString(root, "from_readable", result.fromReadable);
+  long long from = 0;
+  if (Json::findInt64(root, "from", from))
+    result.fromTimestamp = from;
 
-  findJsonString(body, "uuid", result.uuid);
-  findJsonString(body, "displayname", result.displayName);
-  findJsonString(body, "from_readable", result.fromReadable);
-  findJsonInt64(body, "from", result.fromTimestamp);
-
-  bool hasFk = extractDeltaInt(deltaJson, "final_kills_bedwars", result.finalKills);
-  bool hasFd = extractDeltaInt(deltaJson, "final_deaths_bedwars", result.finalDeaths);
-  bool hasWins = extractDeltaInt(deltaJson, "wins_bedwars", result.wins);
-  bool hasLosses = extractDeltaInt(deltaJson, "losses_bedwars", result.losses);
-  bool hasBeds = extractDeltaInt(deltaJson, "beds_broken_bedwars", result.bedsBroken);
-  bool hasBedsLost = extractDeltaInt(deltaJson, "beds_lost_bedwars", result.bedsLost);
-  bool hasKills = extractDeltaInt(deltaJson, "kills_bedwars", result.kills);
-  bool hasDeaths = extractDeltaInt(deltaJson, "deaths_bedwars", result.deaths);
+  bool hasFk = extractDeltaInt(delta, "final_kills_bedwars", result.finalKills);
+  bool hasFd = extractDeltaInt(delta, "final_deaths_bedwars", result.finalDeaths);
+  bool hasWins = extractDeltaInt(delta, "wins_bedwars", result.wins);
+  bool hasLosses = extractDeltaInt(delta, "losses_bedwars", result.losses);
+  bool hasBeds = extractDeltaInt(delta, "beds_broken_bedwars", result.bedsBroken);
+  bool hasBedsLost = extractDeltaInt(delta, "beds_lost_bedwars", result.bedsLost);
+  bool hasKills = extractDeltaInt(delta, "kills_bedwars", result.kills);
+  bool hasDeaths = extractDeltaInt(delta, "deaths_bedwars", result.deaths);
 
   bool hasAny = hasFk || hasFd || hasWins || hasLosses || hasBeds || hasBedsLost || hasKills || hasDeaths;
   if (!hasAny) {
-    if (deltaJson.find("Bedwars") != std::string::npos || deltaJson.find("bedwars") != std::string::npos) {
+    const std::string text = delta->dump();
+    if (text.find("Bedwars") != std::string::npos || text.find("bedwars") != std::string::npos) {
       hasAny = true;
     }
   }

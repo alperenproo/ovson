@@ -1,256 +1,228 @@
+<div align="center">
+
 # OVson
 
+**An in-game stats overlay for Hypixel Bedwars, for Minecraft 1.8.9.**
 
+[![Release](https://img.shields.io/github/v/release/alperenproo/ovson?label=release)](https://github.com/alperenproo/ovson/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/alperenproo/ovson/total)](https://github.com/alperenproo/ovson/releases)
+![Minecraft](https://img.shields.io/badge/Minecraft-1.8.9-62b47a)
+![Platform](https://img.shields.io/badge/Windows-x64-0078d4)
+![License](https://img.shields.io/badge/license-MIT-blue)
 
+[Download](https://github.com/alperenproo/ovson/releases/latest) ·
+[Getting started](#getting-started) ·
+[Features](#features) ·
+[Loader](#the-loader) ·
+[Plugins](#plugins) ·
+[Docs](https://alperen.cat/ovson/docs) ·
+[Building](#building-from-source)
+
+</div>
+
+OVson looks up the players in your game and shows their Bedwars stats, tags
+and team where you need them: in an overlay, in the tab list, above their
+heads or in chat.
+
+It comes as two parts:
+
+| | |
+| --- | --- |
+| **OVson.dll** | the client itself, injected into a running Minecraft |
+| **OVsonLoader.exe** | the desktop app that finds your game and injects OVson. The DLL is built in, so this is the only file you need |
+
+> [!WARNING]
+> OVson is not affiliated with Hypixel, Mojang or Microsoft. It is injected
+> into the game, and some features may be against the rules of the server you
+> play on. Using it is at your own risk.
+
+## Getting started
+
+1. Download **`OVsonLoader.exe`** from the
+   [latest release](https://github.com/alperenproo/ovson/releases/latest).
+2. Start Minecraft 1.8.9 and the loader, in any order. The game shows up in
+   the loader on its own.
+3. Select it and press **Inject**. OVson says hello in chat.
+4. Press **`Insert`** in game to open the settings. The key can be changed.
+
+No API key is needed. To use your own, type `.api new <key>` in chat.
+
+### Supported clients
+
+| Client | Status |
+| --- | --- |
+| Lunar Client | Supported, used for development |
+| Badlion Client | Supported |
+| Forge | Beta |
+| Vanilla | Beta |
+| OneClient | Experimental |
+
+Windows x64 and Minecraft **1.8.9** only.
 
 ## Features
-- Api keyless stat fetching
-- Automatically gets players in your game and fetches stats (real fast)
-- Command Interception: Enable/disable client commands
-- Lobby Pre-Game Stat Checker (auto stats when someone chats)
-- Smart Chat Bypasser (does not break commands)
-- Quick Queue commands
-- Multiple tag detection (Seraph / Urchin)
-- GUI, Tab and Search stats
-- Bedplates detection
-- Replay report spammer
-- Debug system
-- Anticheat
-- NumberDenicker
-- Changeable stat colors
-- NameTags
 
----
+**Stats**
+- Overlay, tab list, name tags and chat, each with its own columns: star,
+  final kills, FKDR, wins, WLR, winstreak, beds, ping, tags and more
+- BetterTab: a full stats table in place of the vanilla tab list
+- Sort by team, star, finals, FKDR, wins, WLR or winstreak
+- Pre-game stats of players who write in the lobby chat
+- Player search in the menu, and a team report for party or team chat
+- Works in Hypixel replays
+
+**Tags and nicks**
+- Urchin and Seraph tags, with a notification when a tagged player is in
+  your game
+- Nicked players are marked; has a Number Denicker
+
+**Bed Wars**
+- Team detection from the scoreboard, tab list and leather armour
+- Team coloured hitboxes
+- Alerts for what other players hold, wear and drink, with movable HUDs
+- Bow hit distance, bow drop protection, steady shop clicks, block-hit sounds
+
+**Other**
+- Anticheat that watches other players for NoSlow, AutoBlock, Eagle and
+  Scaffold.
+- FPS Boost, Motion Blur, a Now Playing HUD, Restore Mojang capes
+- Auto GG, quick queue commands, chat bypass, replay report helper
+- OVson IRC: chat with other OVson users
+- Themes and colors for the whole interface
+
+Everything can be turned on and off in the menu.
+
+## Known issues
+
+- Breaks the antibot of other hacked clients
+- Sometimes breaks their team detection too
+
+## Commands
+
+Type these in the game chat. `.help` lists all of them.
+
+| Command | |
+| --- | --- |
+| `.stats <player>` | Bed Wars stats of a player |
+| `.urchin <player>`, `.seraph <player>` | tags of a player |
+| `.mfkdr [player]` | monthly FKDR |
+| `.ovmode gui\|chat\|invisible` | where the stats are shown |
+| `.tab on\|off` | stats in the tab list |
+| `.tab display <stat>`, `.tab sort <stat>`, `.tab order asc\|desc` | which stat, and how it is sorted |
+| `.teamreport [pc\|ac\|shout]` | sends the teams' stats to that chat |
+| `.1s` `.2s` `.3s` `.4s` `.4v4` | queue Solo, Doubles, 3v3v3v3, 4v4v4v4, 4v4 |
+| `.ac on\|off`, `.ac status` | anticheat |
+| `.reportspam on\|off` | report helper for replays |
+| `.api new <key>`, `.noapikey` | set an API key, switch keyless mode |
+| `.irc help`, `.msg <user> <message>` | IRC |
+| `.clickgui on\|off`, `.clearcache`, `.debugging on\|off` | menu, cached stats, debug messages |
+
+`.commands off` turns the commands off; the menu turns them back on.
+
+## The loader
+
+- **Finds your game** and shows the client, version, memory use and uptime
+- **Inject** by hand, or automatically as soon as a game starts
+- **Updates** itself from the GitHub releases
+- **Plugins:** add plugin jars, turn them on and off, and see load errors
+- **Live log** of the game OVson is running in
+- **Diagnostics:** checks for the usual problems and copies a report
+- **Crash dumps:** lists them and helps you open an issue
+- **Session card** for your Bed Wars play sessions
+- Light and dark theme, tray icon, start with Windows
+- **Custom DLL:** inject your own build instead of the built-in one
+
+### Files
+
+| Path | |
+| --- | --- |
+| `%APPDATA%\OVson\config.json` | settings |
+| `%LOCALAPPDATA%\OVson\plugins\` | plugin jars |
+| `%LOCALAPPDATA%\OVson\logs\` | logs, one per game |
+| `%LOCALAPPDATA%\OVson\dumps\` | crash dumps |
+
+### Something went wrong?
+
+Open **Diagnostics** in the loader first. If that doesn't help,
+[open an issue](https://github.com/alperenproo/ovson/issues) with your client,
+what happened, and the newest `OVson_*.log`. Look through the log before you
+post it: it contains player names.
+
+## Plugins
+
+Plugins are small Java programs that run in the game. The same jar works on
+every supported client, with no Minecraft jar or mappings needed. They can
+react to events and packets, draw on the HUD and in the world, add modules
+with settings to the menu, and use OVson's stats and teams.
+
+```java
+@PluginInfo(name = "MyPrefix", version = "1.0", author = "You", apiVersion = "1.2")
+public class MyPrefix extends OVsonPlugin {
+    @Override
+    public void onEnable() {
+        ChatAPI.setPrefix(this, "§8[§bMy Client§8]§r ");
+        ChatAPI.showPrefixedMessage("Hello!");
+    }
 
-## Usage
-- Inject `ovson.dll` into Minecraft yourself  
-**or**  
-- Run `OVsonLoader.exe`  
-- You DON'T need to download both files  
-- If you're stuck with chat stats do `.ovmode gui`
+    @Override
+    public void onDisable() {}
+}
+```
 
----
+**Install:** add the jar on the loader's Plugins page, or put it into
+`%LOCALAPPDATA%\OVson\plugins\` and press Reload on the Plugins tab in game.
 
-## Toggle Key
-- Default: `Insert`
-- Fully changeable
+**Write your own:** read the [documentation](https://alperen.cat/ovson/docs).
+It has a quick start, examples and a guide for porting mods from other clients.
 
----
+> [!CAUTION]
+> Plugins have full access to your game and your computer. Only install ones
+> you trust.
 
-# Lobby Pre-Game Stat Checker
-- Automatically detects players chatting in lobby
-- Instantly fetches their Bedwars stats
-- Sends stats directly to chat
-- Works in pre-game phase
+## Building from source
 
-### Preview
-<details>
-<summary>Open Preview</summary>
+You need:
 
+- Windows and Visual Studio 2022 with the *Desktop development with C++* workload
+- [Slint C++ 1.16.1](https://github.com/slint-ui/slint/releases/tag/v1.16.1), for the loader
+- JDK 9 or newer and Python 3, only if you change the plugin API
 
-</details>
+Run these in a *Developer PowerShell for VS 2022*, in the folder with
+`OVson.sln`:
 
----
+```powershell
+# 1. Only after changing OVsonAPI: rebuild the jar that goes into the DLL
+cd OVsonAPI; python build_api.py; cd ..
 
-# Chat Bypasser
-- Smart keyword-based bypass
-- Commands are no longer broken
-- Automatic handling
-- Safer chat sending
+# 2. The DLL -> x64\Release\OVson.dll
+msbuild OVson.sln /t:OVson /p:Configuration=Release /p:Platform=x64
 
----
+# 3. The loader, with that DLL inside -> x64\Release\OVsonLoader.exe
+msbuild OVson.sln /t:OVsonLoader /p:Configuration=Release /p:Platform=x64
+```
 
-# Tab Stats
-- Sortable (ascending / descending)
-- Mode changeable
-- Sort by: `Team` · `Stars` · `FK` · `FKDR` · `Wins` · `WLR` · `WS`
+Before step 3, copy `slint_cpp.dll` from Slint's `bin` folder into
+`OVsonLoader`. If Slint isn't in `C:\Program Files\Slint-cpp 1.16.1`, change
+`SlintRoot` in `OVsonLoader.vcxproj`.
 
-### Multiple Tags
-- Supports displaying multiple tags at once (Seraph / Urchin)
-- Fully toggleable/selectable in Tab
-- Works together with stats display
+### Project layout
 
-### Previews
+| Folder | |
+| --- | --- |
+| `OVson/` | the DLL (C++): rendering, menu, stats, game hooks |
+| `OVsonLoader/` | the loader (C++ and [Slint](https://slint.dev)) |
+| `OVsonAPI/` | the plugin API (Java), its documentation and example plugins |
 
-<details>
-<summary>FKDR Sort (FK Mode)</summary>
+## Privacy
 
-![Tab FKDR Sort](https:///tab_fkdr_sort.png)
+To look up stats and tags, OVson sends the names or UUIDs of players in your
+game to the services it uses: Mojang, Hypixel, Abyss, Bordic, Prism, Urchin, Seraph,
+Khadow and Aurora, depending on your settings. The IRC server gets your
+Minecraft name. The loader contacts GitHub for updates and announcements.
 
-</details>
+Your API key is stored in `config.json`. Don't share that file.
 
-<details>
-<summary>Teams (Normal)</summary>
+## License
 
-![Tab Teams Normal](https:///tab_teams_normal.png)
+[MIT](https://opensource.org/license/mit) © 2026 alperenproo
 
-</details>
-
-<details>
-<summary>Multiple Tags Preview</summary>
-
-![Tab Multiple Tags](https:///tab_multiple_tags.png)
-
-</details>
-
-<details> <summary>BetterTab Preview</summary>
-  
-![BetterTab](https:///bettertab.png)
-  
-</details>
-
-<details> <summary>BetterTab Toggled Columns Preview</summary>
-  
-![BetterTab](https:///bettertab_toggled.png)
-  
-</details>
-
----
-
-# GUI Stats
-- Auto remove
-- Sortable (ascending / descending)
-- Toggleable columns
-- Sort by: `Team` · `Stars` · `FK` · `FKDR` · `Wins` · `WLR` · `WS`
-
-### Previews
-
-<details>
-<summary>FKDR Sort</summary>
-
-![GUI FKDR Sort](https:///gui_fkdr_sort.png)
-
-</details>
-
-<details>
-<summary>Stars Sort</summary>
-
-![GUI Stars Sort](https:///gui_stars_sort.png)
-
-</details>
-
-<details>
-<summary>Toggled Off Columns (Tags, Wins, WLR)</summary>
-
-![GUI Toggled Off Columns](https:///gui_toggled_off.png)
-
-</details>
-
----
-
-# GUI Player Search
-- Player stats support
-- Urchin / Seraph tag detection
-
-### Preview
-
-<details>
-<summary>Open Preview</summary>
-
-
-
-</details>
-
----
-
-# Click GUI
-- Toggleable
-- Clean layout
-- Customizable
-
-### Preview
-
-<details>
-<summary>Open Preview</summary>
-
-![Click GUI](https:///clickgui_normal.png)
-
-</details>
-
----
-
-# Tags
-- Seraph & Urchin support
-- Can be displayed on Tab, GUI and `.stats`
-- Fully toggleable / selectable
-- Notifies when a tagged player is in your game
-
----
-
-# Bedplates
-- Works on Lunar and Badlion
-- Currently disabled on Forge
-- Needs improvements (WIP)
-
----
-
-# Replay Report Spammer
-- Functional but slow
-- Optimization planned
-
----
-
-# Debug
-- Toggleable master debug switch
-- Debug sections available
-- Structure is temporary (will be cleaned up soon)
-
----
-
-# Command Interception
-- Enable/disable client commands
-- Prevent accidental execution
-- Enforce custom behavior
-
----
-
-# Chat Commands
-All commands use the `.` prefix in-game.
-
-- `.help` — Shows all available commands  
-- `.api <key>` — Save your Hypixel API key  
-- `.stats <player>` — Show Bedwars stats for a player  
-
-### Quick Queue
-- `.1s` — Solo queue  
-- `.2s` — Doubles queue  
-- `.3s` — 3v3v3v3 queue  
-- `.4s` — 4v4v4v4 queue  
-- `.4v4` — 4v4 queue  
-
-### Other Commands
-- `.tab <setting>` — Configure tab list  
-- `.clearcache` — Clear cached player stats  
-- `.clickgui <on|off>` — Toggle ClickGUI  
-- `.tech <on|off>` — Toggle tech overlay  
-- `.reportspam <p|start|stop>` — Replay report spammer  
-- `.bedplates <on|off>` — Toggle bedplates  
-- `.bedscan` — Manual bed defense scan  
-- `.lookat` — Debug look-at test  
-- `.mode <mode>` — not working atm  
-- `.ovmode <mode>` — OVson submode switch  
-- `.debugging <on|off>` — Toggle debug messages  
-- `.echo <text>` — Client-side echo test  
-
----
-
-# Work In Progress
-- Some modules still experimental
-
----
-
-# Known Issues
-- Breaks antibot
-
----
-
-# Supported Clients
-- Lunar — Tested  
-- Badlion — Tested
-- Forge — Beta  
-- Vanilla — Beta  
-
----
-
-# Special Thanks
-- pree
+Special thanks to **pree**.

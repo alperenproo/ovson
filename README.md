@@ -2,7 +2,7 @@
 
 # OVson
 
-**An in-game stats overlay for Hypixel Bedwars, for Minecraft 1.8.9.**
+**An in-game stats overlay for Hypixel Bedwars, 1.8.9.**
 
 [![Release](https://img.shields.io/github/v/release/alperenproo/ovson?label=release)](https://github.com/alperenproo/ovson/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/alperenproo/ovson/total)](https://github.com/alperenproo/ovson/releases)

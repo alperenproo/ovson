@@ -49,7 +49,8 @@ public abstract class OVsonPlugin {
 
     /**
      * Turns the plugin on or off (used by the loader and the Plugins tab).
-     * On disable every event listener and ClickGUI module that belongs to
+     * On disable every event listener, command, hook, open screen, HUD element, scheduled task,
+     * WebSocket, Bridge listener and service and ClickGUI module that belongs to
      * this plugin is removed and a chat prefix it set is reset. If onEnable throws, the plugin
      * stays disabled and whatever it registered is removed again.
      */
@@ -59,6 +60,7 @@ public abstract class OVsonPlugin {
         boolean remember = !PluginManager.isBulkChange();
         if (state) {
             ClassLoader prev = PluginManager.enterLoader(getClass().getClassLoader());
+            net.ovson.api.internal.Owned.start(getClass().getClassLoader());
             try {
                 onEnable();
                 this.enabled = true;
@@ -82,9 +84,17 @@ public abstract class OVsonPlugin {
 
     private void cleanup() {
         ClassLoader loader = getClass().getClassLoader();
+        net.ovson.api.internal.Owned.stop(loader);
         net.ovson.api.event.EventBus.getInstance().unregisterAll(loader);
         try {
             net.ovson.api.clickgui.ClickGUI.removeModulesOf(loader);
+        } catch (Throwable ignored) {}
+        net.ovson.api.command.CommandAPI.unregisterAll(loader);
+        try {
+            net.ovson.api.hooks.HookManager.removeAll(loader);
+        } catch (Throwable ignored) {}
+        try {
+            net.ovson.api.ui.Screen.closeOf(loader);
         } catch (Throwable ignored) {}
         try {
             net.ovson.api.chat.ChatAPI.resetPrefixOf(loader);

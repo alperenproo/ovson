@@ -75,6 +75,19 @@ void readBedwars(const Json::Value *bw, const Json::Value *root, Hypixel::Player
   Json::getInt(bw, "beds_lost_bedwars", ps.bedwarsBedsLost);
   Json::getInt(bw, "wins_bedwars", ps.bedwarsWins);
   Json::getInt(bw, "losses_bedwars", ps.bedwarsLosses);
+
+  static const char *const kModeKeys[Hypixel::kBedwarsModes] = {
+      "eight_one_", "eight_two_", "four_three_", "four_four_", "two_four_"};
+  for (int i = 0; i < Hypixel::kBedwarsModes; ++i) {
+    const std::string mode = kModeKeys[i];
+    Hypixel::BedwarsModeStats &m = ps.bedwarsModes[i];
+    const bool fk = Json::getInt(bw, (mode + "final_kills_bedwars").c_str(), m.finalKills);
+    const bool fd = Json::getInt(bw, (mode + "final_deaths_bedwars").c_str(), m.finalDeaths);
+    const bool w = Json::getInt(bw, (mode + "wins_bedwars").c_str(), m.wins);
+    const bool l = Json::getInt(bw, (mode + "losses_bedwars").c_str(), m.losses);
+    if (fk || fd || w || l) ps.hasBedwarsModes = true;
+  }
+
   Json::getInt(bw, "winstreak", ps.winstreak);  // absent when the player hides it
 
   Json::getString(bw, "active_prestige_scheme", ps.activePrestigeScheme);

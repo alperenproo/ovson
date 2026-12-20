@@ -59,4 +59,22 @@ public final class ClickGUI {
     }
 
     private static native void registerModuleNative(CustomModule module);
+
+    /** Closes OVson's menu when it is open. Call it on the client thread. Since API 1.4. */
+    public static void close() {
+        close0();
+    }
+
+    private static native void close0();
+
+    /** Takes a module out of the menu. Since API 1.4. */
+    public static void unregisterModule(CustomModule module) {
+        if (CUSTOM_MODULES.remove(module)) notifyChanged();
+    }
+
+    /** A module of OVson itself: it does not go with the plugin being loaded (internal). */
+    public static void registerInternal(CustomModule module) {
+        module.ownerLoader = ClickGUI.class.getClassLoader();
+        registerModule(module);
+    }
 }

@@ -21,7 +21,29 @@ namespace {
 
 constexpr int kFirst = 32;   // ' '
 constexpr int kLast = 126;   // '~'
-constexpr int kCount = kLast - kFirst + 1;
+constexpr int kAscii = kLast - kFirst + 1;
+constexpr wchar_t kExtra[] = L"\x00C7\x00E7\x011E\x011F\x0130\x0131\x00D6\x00F6\x015E\x015F\x00DC\x00FC"
+                             L"\x00C4\x00E4\x00DF\x00C9\x00E9\x00E8\x00EA\x00E0\x00E1\x00E2\x00EE\x00FB\x00ED\x00F3\x00FA\x00F1";
+constexpr int kCount = kAscii + (int)(sizeof(kExtra) / sizeof(wchar_t)) - 1;
+
+inline wchar_t charOf(int glyph) {
+  return glyph < kAscii ? (wchar_t)(kFirst + glyph) : kExtra[glyph - kAscii];
+}
+
+inline int glyphOf(uint32_t c) {
+  if (c >= kFirst && c <= kLast) return (int)c - kFirst;
+  for (int i = kAscii; i < kCount; ++i)
+    if ((uint32_t)kExtra[i - kAscii] == c) return i;
+  return -1;
+}
+
+inline int nextGlyph(const std::string &t, size_t &i) {
+  const unsigned char c = (unsigned char)t[i];
+  if (c < 0x80) return glyphOf(c);
+  if (c < 0xC2 || c > 0xDF || i + 1 >= t.size() || ((unsigned char)t[i + 1] & 0xC0) != 0x80) return -1;
+  ++i;
+  return glyphOf((c & 0x1Fu) << 6 | ((unsigned char)t[i] & 0x3Fu));
+}
 constexpr int kRefPx = 256;
 
 struct FaceInfo {
@@ -124,15 +146,14 @@ void buildMetrics() {
   HFONT font = createFont(f, kRefPx);
   HGDIOBJ old = SelectObject(dc, font);
   const float k = 32.0f / (float)kRefPx;
-  ABCFLOAT abc[kCount];
-  if (GetCharABCWidthsFloatA(dc, kFirst, kLast, abc)) {
-    for (int i = 0; i < kCount; ++i)
-      s.adv32[i] = (abc[i].abcfA + abc[i].abcfB + abc[i].abcfC) * k;
-  } else {
+  for (int i = 0; i < kCount; ++i) {
+    const wchar_t c = charOf(i);
+    ABCFLOAT abc;
     SIZE sz;
-    for (int i = 0; i < kCount; ++i) {
-      char c = (char)(kFirst + i);
-      GetTextExtentPoint32A(dc, &c, 1, &sz);
+    if (GetCharABCWidthsFloatW(dc, c, c, &abc)) {
+      s.adv32[i] = (abc.abcfA + abc.abcfB + abc.abcfC) * k;
+    } else {
+      GetTextExtentPoint32W(dc, &c, 1, &sz);
       s.adv32[i] = sz.cx * k;
     }
   }
@@ -141,10 +162,9 @@ void buildMetrics() {
     std::vector<KERNINGPAIR> kp(pairs);
     GetKerningPairsW(dc, pairs, kp.data());
     for (const auto &p : kp) {
-      if (p.wFirst < kFirst || p.wFirst > kLast || p.wSecond < kFirst ||
-          p.wSecond > kLast || p.iKernAmount == 0)
-        continue;
-      s.kern32[(uint32_t)p.wFirst << 8 | p.wSecond] = p.iKernAmount * k;
+      const int left = glyphOf(p.wFirst), right = glyphOf(p.wSecond);
+      if (left < 0 || right < 0 || p.iKernAmount == 0) continue;
+      s.kern32[(uint32_t)left << 16 | (uint32_t)right] = p.iKernAmount * k;
     }
   }
   SelectObject(dc, old);
@@ -183,7 +203,7 @@ Atlas *atlasFor(int px) {
 
   const MAT2 identity = {{0, 1}, {0, 0}, {0, 0}, {0, 1}};
   const int texW = px > 40 ? 1024 : 512;
-  int texH = px > 40 ? 1024 : 512;
+  const int texH = px > 80 ? 2048 : px > 40 ? 1024 : 512;
   std::vector<unsigned char> alpha((size_t)texW * texH, 0);
   int penX = 1, penY = 1, rowH = 0;
   std::vector<unsigned char> buf;
@@ -199,11 +219,11 @@ Atlas *atlasFor(int px) {
   for (int i = 0; i < kCount; ++i) {
     Glyph &g = a->glyphs[i];
     GLYPHMETRICS gm;
-    const UINT ch = (UINT)(kFirst + i);
-    DWORD need = GetGlyphOutlineA(dc, ch, GGO_GRAY8_BITMAP, &gm, 0, nullptr, &identity);
+    const UINT ch = (UINT)charOf(i);
+    DWORD need = GetGlyphOutlineW(dc, ch, GGO_GRAY8_BITMAP, &gm, 0, nullptr, &identity);
     if (need == GDI_ERROR || need == 0) continue;  // e.g. space
     buf.assign(need, 0);
-    if (GetGlyphOutlineA(dc, ch, GGO_GRAY8_BITMAP, &gm, need, buf.data(), &identity) == GDI_ERROR)
+    if (GetGlyphOutlineW(dc, ch, GGO_GRAY8_BITMAP, &gm, need, buf.data(), &identity) == GDI_ERROR)
       continue;
     const int w = (int)gm.gmBlackBoxX, h = (int)gm.gmBlackBoxY;
     const int pitch = (w + 3) & ~3;
@@ -256,10 +276,10 @@ Atlas *atlasFor(int px) {
   return a;
 }
 
-inline float kernBetween(unsigned char a, unsigned char b) {
-  if (a < kFirst || a > kLast || b < kFirst || b > kLast) return 0.0f;
+inline float kernBetween(int a, int b) {
+  if (a < 0 || b < 0) return 0.0f;
   const auto &m = S().kern32;
-  auto it = m.find((uint32_t)a << 8 | b);
+  auto it = m.find((uint32_t)a << 16 | (uint32_t)b);
   return it == m.end() ? 0.0f : it->second;
 }
 
@@ -330,7 +350,7 @@ float FontRenderer::getStringWidth(const std::string &text) {
   buildMetrics();
   const Shared &s = S();
   float w = 0.0f;
-  unsigned char prev = 0;
+  int prev = -1;
   for (size_t i = 0; i < text.size(); ++i) {
     unsigned char ch = (unsigned char)text[i];
     if (ch == 0xC2 && i + 1 < text.size() && (unsigned char)text[i + 1] == 0xA7) {
@@ -344,9 +364,10 @@ float FontRenderer::getStringWidth(const std::string &text) {
         continue;
       }
     }
-    if (ch < kFirst || ch > kLast) continue;
-    w += s.adv32[ch - kFirst] + kernBetween(prev, ch);
-    prev = ch;
+    const int glyph = nextGlyph(text, i);
+    if (glyph < 0) continue;
+    w += s.adv32[glyph] + kernBetween(prev, glyph);
+    prev = glyph;
   }
   return w * 0.5f;
 }
@@ -382,7 +403,7 @@ void FontRenderer::drawString(float x, float y, const std::string &text,
   const float advScale = scale * ps;
 
   glBegin(GL_QUADS);
-  unsigned char prev = 0;
+  int prev = -1;
   for (size_t k = 0; k < text.size(); ++k) {
     unsigned char ch = (unsigned char)text[k];
     if (ch == 0xC2 && k + 2 < text.size() && (unsigned char)text[k + 1] == 0xA7) {
@@ -400,9 +421,10 @@ void FontRenderer::drawString(float x, float y, const std::string &text,
         continue;
       }
     }
-    if (ch < kFirst || ch > kLast) continue;
-    penPx += kernBetween(prev, ch) * advScale;
-    const Glyph &g = a->glyphs[ch - kFirst];
+    const int glyph = nextGlyph(text, k);
+    if (glyph < 0) continue;
+    penPx += kernBetween(prev, glyph) * advScale;
+    const Glyph &g = a->glyphs[glyph];
     if (g.w > 0 && g.h > 0) {
       const float gx = std::round(penPx + g.originX);
       const float gy = baselinePx - g.originY;
@@ -413,8 +435,8 @@ void FontRenderer::drawString(float x, float y, const std::string &text,
       glTexCoord2f(g.u1, g.v1); glVertex2f(x1, y1);
       glTexCoord2f(g.u0, g.v1); glVertex2f(x0, y1);
     }
-    penPx += s.adv32[ch - kFirst] * advScale;
-    prev = ch;
+    penPx += s.adv32[glyph] * advScale;
+    prev = glyph;
   }
   glEnd();
 

@@ -1,0 +1,370 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" DefaultTargets="Build">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{be95a68d-bfec-4f58-a4f8-c318e9bfc9ee}</ProjectGuid>
+    <RootNamespace>OVson</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>
+    <CharacterSet>MultiByte</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+    <CharacterSet>MultiByte</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="Shared">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <IncludePath>$(ProjectDir)JNI;$(ProjectDir)MinHook;$(IncludePath)</IncludePath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <IncludePath>$(ProjectDir)JNI;$(ProjectDir)MinHook;$(IncludePath)</IncludePath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <IncludePath>$(ProjectDir)JNI;$(ProjectDir)MinHook;$(IncludePath)</IncludePath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <IncludePath>$(ProjectDir)JNI;$(ProjectDir)MinHook;$(ProjectDir)DiscordRPC\include;$(IncludePath)</IncludePath>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;_DEBUG;OVSON_EXPORTS;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+      <ExceptionHandling>Async</ExceptionHandling>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EnableUAC>false</EnableUAC>
+      <AdditionalDependencies>opengl32.lib;dsound.lib;$(ProjectDir)JNI\jvm.lib;Bcrypt.lib;Iphlpapi.lib;Winhttp.lib;wbemuuid.lib;Ws2_32.lib;Advapi32.lib;Shell32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;NDEBUG;OVSON_EXPORTS;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+      <ExceptionHandling>Async</ExceptionHandling>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+      <EnableUAC>false</EnableUAC>
+      <AdditionalDependencies>opengl32.lib;dsound.lib;$(ProjectDir)JNI\jvm.lib;Bcrypt.lib;Iphlpapi.lib;Winhttp.lib;wbemuuid.lib;Ws2_32.lib;Advapi32.lib;Shell32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>_DEBUG;OVSON_EXPORTS;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <ExceptionHandling>Async</ExceptionHandling>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EnableUAC>false</EnableUAC>
+      <AdditionalDependencies>opengl32.lib;dsound.lib;$(ProjectDir)JNI\jvm.lib;Bcrypt.lib;Iphlpapi.lib;Winhttp.lib;wbemuuid.lib;Ws2_32.lib;Advapi32.lib;Shell32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>NDEBUG;OVSON_EXPORTS;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <ExceptionHandling>Async</ExceptionHandling>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+      <EnableUAC>false</EnableUAC>
+      <LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration>
+      <AdditionalDependencies>opengl32.lib;dsound.lib;$(ProjectDir)JNI\jvm.lib;Bcrypt.lib;Iphlpapi.lib;Winhttp.lib;wbemuuid.lib;Ws2_32.lib;Advapi32.lib;Shell32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="dllmain.cpp" />
+    <ClCompile Include="Config\Config.cpp" />
+    <ClCompile Include="Config\StatColors.cpp" />
+    <ClCompile Include="Net\Http.cpp" />
+    <ClCompile Include="Services\Hypixel.cpp" />
+    <ClCompile Include="Logic\StatsTracker.cpp" />
+    <ClCompile Include="Logic\McBindings.cpp" />
+    <ClCompile Include="Logic\ScoreboardTeams.cpp" />
+    <ClCompile Include="Logic\TabListScan.cpp" />
+    <ClCompile Include="Logic\HypixelGameState.cpp" />
+    <ClCompile Include="Logic\StatsCache.cpp" />
+    <ClCompile Include="Logic\PlayerStatsFetch.cpp" />
+    <ClCompile Include="Logic\StatsPoll.cpp" />
+    <ClCompile Include="Logic\McLogTail.cpp" />
+    <ClCompile Include="Logic\FpsBoost.cpp" />
+    <ClCompile Include="Utils\Json.cpp" />
+    <ClCompile Include="Logic\TabNames.cpp" />
+    <ClCompile Include="Logic\TeamColors.cpp" />
+    <ClCompile Include="Services\HypixelPlayerJson.cpp" />
+    <ClCompile Include="Logic\PacketHook.cpp" />
+    <ClCompile Include="Chat\ChatHook.cpp" />
+    <ClCompile Include="Chat\ChatSDK.cpp" />
+    <ClCompile Include="Chat\ChatAPI_Bridge.cpp" />
+    <ClCompile Include="Chat\Commands.cpp" />
+    <ClCompile Include="Plugins\PluginLoader.cpp" />
+    <ClCompile Include="Plugins\OVsonAPI_Bridge.cpp" />
+    <ClCompile Include="Plugins\RenderAPI_Bridge.cpp" />
+    <ClCompile Include="Plugins\GL_Bridge.cpp" />
+    <ClCompile Include="Plugins\EventDispatcher.cpp" />
+    <ClCompile Include="Plugins\WorldAPI_Bridge.cpp" />
+    <ClCompile Include="Plugins\StatsAPI_Bridge.cpp" />
+    <ClCompile Include="Plugins\AdvancedAPI_Bridge.cpp" />
+    <ClCompile Include="JavaHook\JavaHook.cpp" />
+    <ClCompile Include="ClickGUI\Tabs\Plugins.cpp" />
+    <ClCompile Include="Utils\Logger.cpp" />
+    <ClCompile Include="SDK\Minecraft.cpp" />
+    <ClCompile Include="SDK\Player.cpp" />
+    <ClCompile Include="Render\FontRenderer.cpp" />
+    <ClCompile Include="Render\StatsOverlay.cpp" />
+    <ClCompile Include="Render\BetterTab.cpp" />
+    <ClCompile Include="Render\RenderHook.cpp" />
+    <ClCompile Include="Render\GL.cpp" />
+    <ClCompile Include="Render\Shader.cpp" />
+    <ClCompile Include="Render\Framebuffer.cpp" />
+    <ClCompile Include="ClickGUI\LiquidGlass.cpp" />
+    <ClCompile Include="Render\NameTagRenderer.cpp" />
+    <ClCompile Include="Render\TextureLoader.cpp" />
+    <ClCompile Include="Render\NotificationManager.cpp" />
+    <ClCompile Include="ClickGUI\State.cpp" />
+    <ClCompile Include="ClickGUI\Helpers.cpp" />
+    <ClCompile Include="ClickGUI\Lifecycle.cpp" />
+    <ClCompile Include="ClickGUI\Input.cpp" />
+    <ClCompile Include="ClickGUI\Render.cpp" />
+    <ClCompile Include="ClickGUI\ClickGUI_Bridge.cpp" />
+    <ClCompile Include="ClickGUI\Tabs\Visuals.cpp" />
+    <ClCompile Include="ClickGUI\Tabs\Players.cpp" />
+    <ClCompile Include="ClickGUI\Tabs\Tags.cpp" />
+    <ClCompile Include="ClickGUI\Tabs\Settings.cpp" />
+    <ClCompile Include="ClickGUI\Tabs\Colors.cpp" />
+    <ClCompile Include="ClickGUI\Tabs\Debug.cpp" />
+    <ClCompile Include="ClickGUI\Tabs\Utils.cpp" />
+    <ClCompile Include="ClickGUI\Tabs\CustomScripts.cpp" />
+    <ClCompile Include="Render\RenderUtils.cpp" />
+    <ClCompile Include="Render\TechOverlay.cpp" />
+    <ClCompile Include="Logic\AutoGG.cpp" />
+    <ClCompile Include="Logic\SessionTracker.cpp" />
+    <ClCompile Include="Utils\OneClientProbe.cpp" />
+    <ClCompile Include="Utils\Remap.cpp" />
+    <ClCompile Include="Logic\Bedwars\ShopClicks.cpp" />
+    <ClCompile Include="Render\MotionBlur.cpp" />
+    <ClCompile Include="Utils\Timer.cpp" />
+    <ClCompile Include="Utils\ChatBypasser.cpp" />
+    <ClCompile Include="Utils\ThreadTracker.cpp" />
+    <ClCompile Include="Utils\Watchdog.cpp" />
+    <ClCompile Include="Utils\CrashDump.cpp" />
+    <ClCompile Include="Utils\Anticheat\AcCore.cpp" />
+    <ClCompile Include="Utils\Anticheat\AcChecks.cpp" />
+    <ClCompile Include="Services\UrchinService.cpp" />
+    <ClCompile Include="Services\KhadowService.cpp" />
+    <ClCompile Include="Services\SeraphService.cpp" />
+    <ClCompile Include="Services\AbyssService.cpp" />
+    <ClCompile Include="Services\PrismService.cpp" />
+    <ClCompile Include="Services\BordicService.cpp" />
+    <ClCompile Include="Services\KeylessStats.cpp" />
+    <ClCompile Include="Services\DiscordManager.cpp" />
+    <ClCompile Include="Services\AuroraService.cpp" />
+    <ClCompile Include="Services\IrcService.cpp" />
+    <ClCompile Include="Utils\ReplaySpammer.cpp" />
+    <ClCompile Include="Utils\NumberDenicker.cpp" />
+  <ClCompile Include="ClickGUI\Tabs\Bedwars.cpp" /><ClCompile Include="Logic\Bedwars\BedwarsConfig.cpp" /><ClCompile Include="Logic\Bedwars\BedwarsCore.cpp" /><ClCompile Include="Logic\Bedwars\BedwarsMaps.cpp" /><ClCompile Include="Logic\Bedwars\BedwarsRuntime.cpp" /><ClCompile Include="Logic\BlockHitAudio.cpp" /><ClCompile Include="Logic\BlockHitAudioBackend.cpp" /><ClCompile Include="Logic\BlockHitHeuristic.cpp" /><ClCompile Include="Logic\BlockHitSound.cpp" /><ClCompile Include="Logic\MediaSession.cpp" /><ClCompile Include="Logic\NickRoll\NickRollCore.cpp" /><ClCompile Include="Logic\NickRoll\NickRollRuntime.cpp" /><ClCompile Include="Logic\NickRoll\NickScore.cpp" /><ClCompile Include="Render\BedwarsOverlay.cpp" /><ClCompile Include="Render\MediaOverlay.cpp" /><ClCompile Include="Logic\FootstepMuter.cpp" /><ClCompile Include="Logic\BowDistance.cpp" /><ClCompile Include="Logic\BowDistanceDebug.cpp" /><ClCompile Include="Utils\HitboxDebug.cpp" /><ClCompile Include="Logic\FootstepDebug.cpp" /><ClCompile Include="Logic\PreventBowDrop.cpp" /><ClCompile Include="Logic\MojangCape.cpp" /><ClCompile Include="Utils\ColoredHitboxes.cpp" /><ClCompile Include="Plugins\ScoreboardAPI_Bridge.cpp" /></ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="Java.h" />
+    <ClInclude Include="Config\Config.h" />
+    <ClInclude Include="Config\StatColors.h" />
+    <ClInclude Include="Net\Http.h" />
+    <ClInclude Include="Services\Hypixel.h" />
+    <ClInclude Include="Logic\StatsTracker.h" />
+    <ClInclude Include="Logic\PacketHook.h" />
+    <ClInclude Include="Logic\StatsTracker.internal.h" />
+    <ClInclude Include="Chat\ChatHook.h" />
+    <ClInclude Include="Chat\ChatSDK.h" />
+    <ClInclude Include="Chat\ChatAPI_Bridge.h" />
+    <ClInclude Include="Chat\Commands.h" />
+    <ClInclude Include="Plugins\PluginLoader.h" />
+    <ClInclude Include="Plugins\OVsonAPI_Bridge.h" />
+    <ClInclude Include="Plugins\RenderAPI_Bridge.h" />
+    <ClInclude Include="Plugins\ApiClassLoader_bytes.h" />
+    <ClInclude Include="JavaHook\WorldRenderHook_bytes.h" />
+    <ClInclude Include="JavaHook\CullHook_bytes.h" />
+    <ClInclude Include="JavaHook\CullHook_Target_bytes.h" />
+    <ClInclude Include="JavaHook\CullHook_1_bytes.h" />
+    <ClInclude Include="Logic\FpsBoost.h" />
+    <ClInclude Include="Utils\Json.h" />
+    <ClInclude Include="Logic\TabNames.h" />
+    <ClInclude Include="Logic\TeamColors.h" />
+    <ClInclude Include="Services\HypixelPlayerJson.h" />
+    <ClInclude Include="ThirdParty\nlohmann\json.hpp" />
+    <ClInclude Include="Utils\Perf.h" />
+    <ClInclude Include="Plugins\GL_Bridge.h" />
+    <ClInclude Include="Plugins\EventDispatcher.h" />
+    <ClInclude Include="Plugins\WorldAPI_Bridge.h" />
+    <ClInclude Include="Plugins\StatsAPI_Bridge.h" />
+    <ClInclude Include="Plugins\AdvancedAPI_Bridge.h" />
+    <ClInclude Include="JavaHook\JavaHook.h" />
+    <ClInclude Include="Utils\Logger.h" />
+    <ClInclude Include="Utils\SensitivityFix.h" />
+    <ClInclude Include="Utils\Timer.h" />
+    <ClInclude Include="Utils\ThreadTracker.h" />
+    <ClInclude Include="Utils\stb_image.h" />
+    <ClInclude Include="Utils\BedwarsPrestiges.h" />
+    <ClInclude Include="JNI\classfile_constants.h" />
+    <ClInclude Include="JNI\jawt.h" />
+    <ClInclude Include="JNI\jawt_md.h" />
+    <ClInclude Include="JNI\jdwpTransport.h" />
+    <ClInclude Include="JNI\jni.h" />
+    <ClInclude Include="JNI\jni_md.h" />
+    <ClInclude Include="JNI\jvmti.h" />
+    <ClInclude Include="JNI\jvmticmlr.h" />
+    <ClInclude Include="SDK\Minecraft.h" />
+    <ClInclude Include="SDK\Player.h" />
+    <ClInclude Include="Render\FontRenderer.h" />
+    <ClInclude Include="Render\StatsOverlay.h" />
+    <ClInclude Include="Render\BetterTab.h" />
+    <ClInclude Include="Render\RenderHook.h" />
+    <ClInclude Include="Render\GL.h" />
+    <ClInclude Include="Render\Shader.h" />
+    <ClInclude Include="Render\Framebuffer.h" />
+    <ClInclude Include="ClickGUI\LiquidGlass.h" />
+    <ClInclude Include="Render\NameTagRenderer.h" />
+    <ClInclude Include="Render\NotificationManager.h" />
+    <ClInclude Include="ClickGUI\ClickGUI.h" />
+    <ClInclude Include="ClickGUI\State.h" />
+    <ClInclude Include="ClickGUI\Theme.h" />
+    <ClInclude Include="ClickGUI\Helpers.h" />
+    <ClInclude Include="ClickGUI\ClickGUI_Bridge.h" />
+    <ClInclude Include="ClickGUI\Tabs\Tabs.h" />
+    <ClInclude Include="Render\RenderUtils.h" />
+    <ClInclude Include="Render\TextureLoader.h" />
+    <ClInclude Include="Render\TechOverlay.h" />
+    <ClInclude Include="Logic\AutoGG.h" />
+    <ClInclude Include="Logic\SessionTracker.h" />
+    <ClInclude Include="Utils\OneClientProbe.h" />
+    <ClInclude Include="Utils\Remap.h" />
+    <ClInclude Include="Render\MotionBlur.h" />
+    <ClInclude Include="Utils\ChatBypasser.h" />
+    <ClInclude Include="Utils\SafeGuard.h" />
+    <ClInclude Include="Utils\Watchdog.h" />
+    <ClInclude Include="Utils\GlGuard.h" />
+    <ClInclude Include="Utils\CrashDump.h" />
+    <ClInclude Include="Utils\JniGuard.h" />
+    <ClInclude Include="Utils\Anticheat\Anticheat.h" />
+    <ClInclude Include="Utils\Anticheat\AcInternal.h" />
+    <ClInclude Include="Services\UrchinService.h" />
+    <ClInclude Include="Services\KhadowService.h" />
+    <ClInclude Include="Services\SeraphService.h" />
+    <ClInclude Include="Services\AbyssService.h" />
+    <ClInclude Include="Services\PrismService.h" />
+    <ClInclude Include="Services\BordicService.h" />
+    <ClInclude Include="Services\KeylessStats.h" />
+    <ClInclude Include="Services\DiscordManager.h" />
+    <ClInclude Include="Services\AuroraService.h" />
+    <ClInclude Include="Services\IrcService.h" />
+    <ClInclude Include="Utils\ReplaySpammer.h" />
+    <ClInclude Include="Utils\NumberDenicker.h" />
+    <ClInclude Include="resource.h" />
+  <ClInclude Include="Logic\Bedwars\BedwarsConfig.h" /><ClInclude Include="Logic\Bedwars\BedwarsCore.h" /><ClInclude Include="Logic\Bedwars\BedwarsRuntime.h" /><ClInclude Include="Logic\BlockHitAudio.h" /><ClInclude Include="Logic\BlockHitAudioBackend.h" /><ClInclude Include="Logic\BlockHitHeuristic.h" /><ClInclude Include="Logic\BlockHitSound.h" /><ClInclude Include="Logic\MediaSession.h" /><ClInclude Include="Logic\NickRoll\NickRollCore.h" /><ClInclude Include="Logic\NickRoll\NickRollRuntime.h" /><ClInclude Include="Logic\NickRoll\NickScore.h" /><ClInclude Include="Render\BedwarsOverlay.h" /><ClInclude Include="Render\MediaOverlay.h" /><ClInclude Include="Logic\FootstepMuter.h" /><ClInclude Include="Logic\BowDistance.h" /><ClInclude Include="Logic\BowDistanceDebug.h" /><ClInclude Include="Utils\HitboxDebug.h" /><ClInclude Include="Logic\FootstepDebug.h" /><ClInclude Include="Logic\PreventBowDrop.h" /><ClInclude Include="Logic\MojangCape.h" /><ClInclude Include="Utils\ColoredHitboxes.h" /><ClInclude Include="Plugins\ScoreboardAPI_Bridge.h" /></ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="Resource.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <Library Include="JNI\jvm.lib" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Resources\discord-rpc.dll" />
+    <None Include="ClickGUI\Shaders\blur_vert.glsl" />
+    <None Include="ClickGUI\Shaders\blur_frag.glsl" />
+    <None Include="ClickGUI\Shaders\glass_vert.glsl" />
+    <None Include="ClickGUI\Shaders\vector_blur_frag.glsl" />
+    <None Include="ClickGUI\Shaders\vector_blur_vert.glsl" />
+    <None Include="ClickGUI\Shaders\glass_frag.glsl" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>

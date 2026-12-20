@@ -1,0 +1,175 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" DefaultTargets="Build" ToolsVersion="15.0">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{A1B2C3D4-E5F6-47A8-9B0C-112233445566}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <RootNamespace>OVsonLoader</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+
+  
+  
+  
+  <PropertyGroup>
+    
+    <SlintRoot Condition="'$(SlintRoot)'=='' And '$(SLINT_ROOT)'!=''">$(SLINT_ROOT)</SlintRoot>
+    <SlintRoot Condition="'$(SlintRoot)'==''">$(ProgramW6432)\Slint-cpp 1.16.1</SlintRoot>
+    <SlintIncludeDir>$(SlintRoot)\include</SlintIncludeDir>
+    <SlintLibDir>$(SlintRoot)\lib</SlintLibDir>
+    <SlintBinDir>$(SlintRoot)\bin</SlintBinDir>
+    <SlintCompiler>$(SlintBinDir)\slint-compiler.exe</SlintCompiler>
+    <SlintGeneratedDir>$(MSBuildProjectDirectory)\slint_ui\generated</SlintGeneratedDir>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\slint_ui;$(SlintIncludeDir)\slint;$(SlintGeneratedDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <!-- the sources are UTF-8 (wide string literals with non-ASCII characters) -->
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+
+      <ControlFlowGuard>Guard</ControlFlowGuard>
+      
+      <BufferSecurityCheck>true</BufferSecurityCheck>
+      <SpectreMitigation>Spectre</SpectreMitigation>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <AdditionalLibraryDirectories>$(SlintLibDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>delayimp.lib;slint_cpp.dll.lib;User32.lib;Shell32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <DelayLoadDLLs>slint_cpp.dll</DelayLoadDLLs>
+      
+      <RandomizedBaseAddress>true</RandomizedBaseAddress>     
+      <DataExecutionPrevention>true</DataExecutionPrevention> 
+      <HighEntropyVA>true</HighEntropyVA>                     
+      <CETCompat>true</CETCompat>                             
+      <GenerateDebugInformation>true</GenerateDebugInformation> 
+      
+    </Link>
+    
+    <Manifest>
+      <EmbedManifest>true</EmbedManifest>
+    </Manifest>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <Optimization>Disabled</Optimization>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <Optimization>MinSpace</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+
+  
+  
+  
+  <ItemGroup>
+    <ClCompile Include="slint_ui\main.cpp" />
+    <ClCompile Include="slint_ui\crash_dumps.cpp" />
+    <ClCompile Include="slint_ui\injector.cpp" />
+    <ClCompile Include="slint_ui\log_tail.cpp" />
+    <ClCompile Include="slint_ui\process_scan.cpp" />
+    <ClCompile Include="slint_ui\settings.cpp" />
+    <ClCompile Include="slint_ui\tray_icon.cpp" />
+    <ClCompile Include="slint_ui\updater.cpp" />
+    <ClCompile Include="slint_ui\plugins.cpp" />
+    <ClCompile Include="slint_ui\diagnostics.cpp" />
+  <ClCompile Include="slint_ui\shutdown_coordinator.cpp" /></ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="slint_ui\crash_dumps.h" />
+    <ClInclude Include="slint_ui\injector.h" />
+    <ClInclude Include="slint_ui\log_tail.h" />
+    <ClInclude Include="slint_ui\process_scan.h" />
+    <ClInclude Include="slint_ui\settings.h" />
+    <ClInclude Include="slint_ui\tray_icon.h" />
+    <ClInclude Include="slint_ui\updater.h" />
+    <ClInclude Include="slint_ui\plugins.h" />
+    <ClInclude Include="slint_ui\diagnostics.h" />
+    <ClInclude Include="version.h" />
+  <ClInclude Include="slint_ui\shutdown_coordinator.h" /></ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="OVsonLoader.rc">
+      <PreprocessorDefinitions>OVSON_PAYLOAD_PATH=\"..\\$(Platform)\\$(Configuration)\\OVson.dll\";%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ResourceCompile>
+  </ItemGroup>
+
+  
+  <ItemGroup>
+    <Manifest Include="OVsonLoader.manifest" />
+  </ItemGroup>
+
+  
+  
+  
+  <ItemGroup>
+    <CustomBuild Include="slint_ui\ovson_ui.slint">
+      <FileType>Document</FileType>
+      <Message>Slint codegen: ovson_ui.slint -&gt; generated\ovson_ui.h</Message>
+      <Command>if not exist "$(SlintCompiler)" (echo. &amp; echo *** slint-compiler.exe not found at "$(SlintCompiler)". Install Slint C++ 1.16.1 or set the SLINT_ROOT environment variable to its folder. *** &amp; exit /b 1)
+if not exist "$(SlintGeneratedDir)" mkdir "$(SlintGeneratedDir)"
+echo Running: "$(SlintCompiler)" --format cpp --embed-resources=embed-files -o "$(SlintGeneratedDir)\ovson_ui.h" "%(FullPath)"
+"$(SlintCompiler)" --format cpp --embed-resources=embed-files -o "$(SlintGeneratedDir)\ovson_ui.h" "%(FullPath)" 2&gt;&amp;1
+if errorlevel 1 (echo *** slint-compiler failed with errorlevel %errorlevel%. Run the command above manually to see the diagnostic output. *** &amp; exit /b %errorlevel%)</Command>
+      <Outputs>$(SlintGeneratedDir)\ovson_ui.h</Outputs>
+      <AdditionalInputs>$(MSBuildProjectDirectory)\slint_ui\check.svg;$(MSBuildProjectDirectory)\slint_ui\fonts\Monocraft.ttf</AdditionalInputs>
+    </CustomBuild>
+  </ItemGroup>
+
+  
+  
+  
+  
+
+  
+  <ItemGroup>
+    <None Include="slint_ui\check.svg" />
+    <None Include="CMakeLists.txt" />
+  </ItemGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+
+  <Target Name="CopySlintRuntime" BeforeTargets="ResourceCompile" Condition="!Exists('$(MSBuildProjectDirectory)\slint_cpp.dll')">
+    <Copy SourceFiles="$(SlintLibDir)\slint_cpp.dll" DestinationFolder="$(MSBuildProjectDirectory)" />
+  </Target>
+</Project>

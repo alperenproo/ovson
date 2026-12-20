@@ -1,0 +1,408 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="Kaynak Dosyalar">
+      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
+      <Extensions>cpp;c;cc;cxx;c++;cppm;ixx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
+    </Filter>
+    <Filter Include="Ãœst Bilgi DosyalarÄ±">
+      <UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EBFB}</UniqueIdentifier>
+      <Extensions>h;hh;hpp;hxx;h++;hm;inl;inc;ipp;xsd</Extensions>
+    </Filter>
+    <Filter Include="Kaynak DosyalarÄ±">
+      <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
+      <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="dllmain.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="SDK\Minecraft.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="SDK\Player.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Render\FontRenderer.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Render\StatsOverlay.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Render\BetterTab.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Render\RenderHook.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Render\GL.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Render\Shader.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Render\Framebuffer.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="ClickGUI\LiquidGlass.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Render\TextureLoader.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Services\SeraphService.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Services\IrcService.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Config\Config.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Config\StatColors.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Net\Http.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Services\Hypixel.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Logic\StatsTracker.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Logic\McBindings.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Logic\ScoreboardTeams.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Logic\TabListScan.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Logic\HypixelGameState.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Logic\StatsCache.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Logic\PlayerStatsFetch.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Logic\StatsPoll.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Logic\McLogTail.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Logic\FpsBoost.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Utils\Json.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Logic\TabNames.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Logic\TeamColors.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Services\HypixelPlayerJson.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Chat\ChatHook.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Chat\ChatSDK.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Chat\ChatAPI_Bridge.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Chat\Commands.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Plugins\PluginLoader.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Utils\Logger.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Render\NotificationManager.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="ClickGUI\State.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="ClickGUI\Helpers.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="ClickGUI\Lifecycle.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="ClickGUI\Input.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="ClickGUI\Render.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="ClickGUI\ClickGUI_Bridge.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="ClickGUI\Tabs\Visuals.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="ClickGUI\Tabs\Players.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="ClickGUI\Tabs\Tags.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="ClickGUI\Tabs\Settings.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="ClickGUI\Tabs\Colors.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="ClickGUI\Tabs\Debug.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="ClickGUI\Tabs\Utils.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="ClickGUI\Tabs\CustomScripts.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Render\RenderUtils.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Logic\AutoGG.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Utils\Timer.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Utils\ChatBypasser.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Utils\ThreadTracker.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Utils\Watchdog.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Utils\CrashDump.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Services\UrchinService.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Services\KhadowService.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+    <ClCompile Include="Services\DiscordManager.cpp">
+      <Filter>Kaynak Dosyalar</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="JNI\classfile_constants.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="JNI\jawt.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="JNI\jawt_md.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="JNI\jdwpTransport.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="JNI\jni.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="JNI\jni_md.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="JNI\jvmti.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="JNI\jvmticmlr.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Utils\stb_image.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Java.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="SDK\Minecraft.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="SDK\Player.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Render\FontRenderer.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Render\StatsOverlay.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Render\BetterTab.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Render\RenderHook.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Render\GL.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Render\Shader.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Render\Framebuffer.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="ClickGUI\LiquidGlass.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Render\TextureLoader.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Render\RenderUtils.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="MinHook\MinHook.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Services\SeraphService.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Config\Config.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Config\StatColors.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Net\Http.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Services\Hypixel.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Logic\StatsTracker.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Logic\StatsTracker.internal.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Chat\ChatHook.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Chat\ChatSDK.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Chat\Commands.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Utils\Logger.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Utils\Timer.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Utils\ChatBypasser.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Utils\ThreadTracker.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Utils\BedwarsPrestiges.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Utils\ColoredHitboxes.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Render\NotificationManager.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Chat\ChatAPI_Bridge.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Plugins\PluginLoader.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="ClickGUI\ClickGUI.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="ClickGUI\State.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="ClickGUI\Theme.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="ClickGUI\Helpers.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="ClickGUI\ClickGUI_Bridge.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="ClickGUI\Tabs\Tabs.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Logic\AutoGG.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Services\UrchinService.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Services\KhadowService.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="resource.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Utils\SensitivityFix.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Services\DiscordManager.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+    <ClInclude Include="Services\IrcService.h">
+      <Filter>Ãœst Bilgi DosyalarÄ±</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <Library Include="JNI\jvm.lib" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Resources\discord-rpc.dll">
+      <Filter>Kaynak DosyalarÄ±</Filter>
+    </None>
+    <None Include="ClickGUI\Shaders\blur_vert.glsl">
+      <Filter>Kaynak DosyalarÄ±</Filter>
+    </None>
+    <None Include="ClickGUI\Shaders\blur_frag.glsl">
+      <Filter>Kaynak DosyalarÄ±</Filter>
+    </None>
+    <None Include="ClickGUI\Shaders\glass_vert.glsl">
+      <Filter>Kaynak Dosyalar</Filter>
+    </None>
+    <None Include="ClickGUI\Shaders\vector_blur_frag.glsl">
+      <Filter>Kaynak Dosyalar</Filter>
+    </None>
+    <None Include="ClickGUI\Shaders\vector_blur_vert.glsl">
+      <Filter>Kaynak Dosyalar</Filter>
+    </None>
+    <None Include="ClickGUI\Shaders\glass_frag.glsl">
+      <Filter>Kaynak DosyalarÄ±</Filter>
+    </None>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="Resource.rc">
+      <Filter>Kaynak DosyalarÄ±</Filter>
+    </ResourceCompile>
+  </ItemGroup>
+</Project>
+
+

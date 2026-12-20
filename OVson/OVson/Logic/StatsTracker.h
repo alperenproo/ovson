@@ -16,6 +16,7 @@ void requestStatsForVisiblePlayer(const std::string &name,
                                   const std::string &forcedUuid = "");
 void shutdown();
 bool handleEnterKeyPress();
+bool handleTabKeyPress();
 
 // 0 = bedwars, 1 = skywars, 2 = duels
 void setMode(int mode);

@@ -38,6 +38,8 @@ static std::atomic<int> s_transformCount{0};
 static jclass s_transformerClass = nullptr;
 static jmethodID s_transformMethod = nullptr;
 
+static thread_local jclass t_retransforming = nullptr;
+
 static bool redefineLoadedClass(jvmtiEnv* jvmti, JNIEnv* env, const char* slashName, const unsigned char* bytes, jint len) {
     if (!jvmti || !env || !bytes || len <= 0) return false;
 
@@ -486,8 +488,11 @@ static void JNICALL classFileLoadHookCallback(
 
     jstring jClassName = jni_env->NewStringUTF(dotName.c_str());
 
+    jclass outer = t_retransforming;
+    t_retransforming = class_being_redefined;
     jbyteArray result = (jbyteArray)jni_env->CallStaticObjectMethod(
         s_transformerClass, s_transformMethod, jClassName, jClassData);
+    t_retransforming = outer;
 
     if (jni_env->ExceptionCheck()) {
         if (isTarget) HitboxDebug::log("Exception during transform of %s", name);
@@ -528,6 +533,53 @@ static void JNICALL classFileLoadHookCallback(
     jni_env->DeleteLocalRef(jClassData);
     jni_env->DeleteLocalRef(jClassName);
     if (result) jni_env->DeleteLocalRef(result);
+}
+
+
+static jint JNICALL HookNatives_retransform(JNIEnv*, jclass, jclass target) {
+    if (!s_jvmti || !target) return JVMTI_ERROR_WRONG_PHASE;
+    return s_jvmti->RetransformClasses(1, &target);
+}
+
+static jboolean JNICALL HookNatives_define(JNIEnv* env, jclass, jclass neighbour, jstring name, jbyteArray bytes) {
+    jclass classCls = env->FindClass("java/lang/Class");
+    jmethodID getLoader = classCls ? env->GetMethodID(classCls, "getClassLoader", "()Ljava/lang/ClassLoader;") : nullptr;
+    jobject loader = getLoader ? env->CallObjectMethod(neighbour, getLoader) : nullptr;
+    const char* chars = loader ? env->GetStringUTFChars(name, nullptr) : nullptr;
+    jbyte* data = chars ? env->GetByteArrayElements(bytes, nullptr) : nullptr;
+    jclass defined = data ? env->DefineClass(chars, loader, data, env->GetArrayLength(bytes)) : nullptr;
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (data) env->ReleaseByteArrayElements(bytes, data, JNI_ABORT);
+    if (chars) env->ReleaseStringUTFChars(name, chars);
+    return defined ? JNI_TRUE : JNI_FALSE;
+}
+
+static jboolean JNICALL HookNatives_isRetransforming(JNIEnv* env, jclass, jclass target) {
+    return t_retransforming && env->IsSameObject(t_retransforming, target) ? JNI_TRUE : JNI_FALSE;
+}
+
+void registerHookNatives(JNIEnv* env, jclass cls) {
+    JNINativeMethod methods[] = {
+        {(char*)"retransform", (char*)"(Ljava/lang/Class;)I", (void*)&HookNatives_retransform},
+        {(char*)"define", (char*)"(Ljava/lang/Class;Ljava/lang/String;[B)Z", (void*)&HookNatives_define},
+        {(char*)"isRetransforming", (char*)"(Ljava/lang/Class;)Z", (void*)&HookNatives_isRetransforming},
+    };
+    PluginLoader::registerNativesSafe(env, cls, methods, (int)(sizeof(methods) / sizeof(methods[0])), "HookNatives");
+}
+
+static void installPluginHooks(JNIEnv* env) {
+    if (!env || !s_transformerClass) return;
+    jclass cls = PluginLoader::loadAPIClass(env, "net.ovson.api.hooks.HookManager");
+    if (cls) {
+        jmethodID ready = env->GetStaticMethodID(cls, "ready", "()V");
+        if (ready) env->CallStaticVoidMethod(cls, ready);
+        env->DeleteLocalRef(cls);
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+        Logger::error("[JavaHook] plugin hooks could not be installed");
+    }
 }
 
 JNIEXPORT void JNICALL Java_net_ovson_api_hook_TransformerRegistry_retransform
@@ -705,17 +757,13 @@ void initialize() {
         return;
     }
 
-    std::wstring appDataDir = PluginLoader::getAppDataDir();
-    const wchar_t* jarsToSearch[] = { L"\\OVsonAPI.jar", L"\\asm.jar", L"\\asm-tree.jar" };
-    for (const wchar_t* jarName : jarsToSearch) {
-        std::wstring jarPath = appDataDir + jarName;
-        if (fs::exists(jarPath)) {
-            std::string utf8Path = fs::path(jarPath).string();
-            jvmtiError bErr = s_jvmti->AddToBootstrapClassLoaderSearch(utf8Path.c_str());
-            HitboxDebug::log("AddToBootstrapClassLoaderSearch result: %d (%s)", bErr, utf8Path.c_str());
-            jvmtiError sErr = s_jvmti->AddToSystemClassLoaderSearch(utf8Path.c_str());
-            HitboxDebug::log("AddToSystemClassLoaderSearch result: %d (%s)", sErr, utf8Path.c_str());
-        }
+    const std::wstring jarPath = PluginLoader::hooksJar();
+    if (!jarPath.empty()) {
+        std::string path = fs::path(jarPath).string();
+        jvmtiError bErr = s_jvmti->AddToBootstrapClassLoaderSearch(path.c_str());
+        jvmtiError sErr = s_jvmti->AddToSystemClassLoaderSearch(path.c_str());
+        HitboxDebug::log("hook classes: bootstrap %d, system %d (%s)", bErr, sErr, path.c_str());
+        if (bErr != JVMTI_ERROR_NONE) Logger::error("[JavaHook] hook classes not added to the bootstrap loader (error %d)", bErr);
     }
 
     JNIEnv* env = lc->getEnv();
@@ -921,6 +969,7 @@ void initialize() {
     }
 
     s_active = true;
+    installPluginHooks(env);
     Logger::info("[JavaHook] JVMTI bytecode hook system active. Transformer: %s",
                  s_transformerClass ? "ready" : "pending");
 }

@@ -720,39 +720,63 @@ std::vector<std::string> ChatSDK::getChatHistory(int maxCount) {
     return result;
 }
 
-std::vector<std::string> ChatSDK::getSentHistory(int maxCount) {
-    std::vector<std::string> result;
-    JNIEnv* env = lc->getEnv();
-    if (!env) return result;
+static jobject getChatGui(JNIEnv* env) {
 
     jclass mcCls = lc->GetClass("net.minecraft.client.Minecraft");
-    if (!mcCls) return result;
+    if (!mcCls) return nullptr;
     jfieldID theMc = lc->GetStaticFieldID(mcCls, "theMinecraft",
         "Lnet/minecraft/client/Minecraft;", "field_71432_P", "S", "Lave;");
-    if (!theMc) return result;
+    if (!theMc) return nullptr;
     jobject mcObj = env->GetStaticObjectField(mcCls, theMc);
-    if (!mcObj) return result;
+    if (!mcObj) return nullptr;
 
     jfieldID f_ingame = lc->GetFieldID(mcCls, "ingameGUI",
         "Lnet/minecraft/client/gui/GuiIngame;", "field_71456_v", "q", "Lavo;");
     if (!f_ingame) f_ingame = lc->FindFieldBySignature(mcCls, "Lnet/minecraft/client/gui/GuiIngame;");
     if (!f_ingame) f_ingame = lc->FindFieldBySignature(mcCls, "Laxe;");
-    if (!f_ingame) { env->DeleteLocalRef(mcObj); return result; }
+    if (!f_ingame) { env->DeleteLocalRef(mcObj); return nullptr; }
 
     jobject ingame = env->GetObjectField(mcObj, f_ingame);
     env->DeleteLocalRef(mcObj);
-    if (!ingame) return result;
+    if (!ingame) return nullptr;
 
     jclass igCls = lc->GetClass("net.minecraft.client.gui.GuiIngame");
-    if (!igCls) { env->DeleteLocalRef(ingame); return result; }
+    if (!igCls) { env->DeleteLocalRef(ingame); return nullptr; }
     jmethodID getChatGUI = lc->GetMethodID(igCls, "getChatGUI",
         "()Lnet/minecraft/client/gui/GuiNewChat;", "func_146158_b", "d", "()Lavt;");
     if (!getChatGUI) getChatGUI = lc->FindMethodBySignature(igCls, "()Lnet/minecraft/client/gui/GuiNewChat;");
     if (!getChatGUI) getChatGUI = lc->FindMethodBySignature(igCls, "()Lavt;");
-    if (!getChatGUI) { env->DeleteLocalRef(ingame); return result; }
+    if (!getChatGUI) { env->DeleteLocalRef(ingame); return nullptr; }
 
     jobject chatGui = env->CallObjectMethod(ingame, getChatGUI);
     env->DeleteLocalRef(ingame);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return chatGui;
+}
+
+void ChatSDK::addToSentHistory(const std::string& text) {
+    JNIEnv* env = lc->getEnv();
+    if (!env || text.empty()) return;
+    jobject chatGui = getChatGui(env);
+    if (!chatGui) return;
+    jclass gncCls = lc->GetClass("net.minecraft.client.gui.GuiNewChat");
+    jmethodID add = gncCls ? lc->GetMethodID(gncCls, "addToSentMessages",
+        "(Ljava/lang/String;)V", "func_146239_a", "a") : nullptr;
+    jstring jtext = add ? Lunar::createSafeJString(env, text) : nullptr;
+    if (jtext) {
+        env->CallVoidMethod(chatGui, add, jtext);
+        env->DeleteLocalRef(jtext);
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(chatGui);
+}
+
+std::vector<std::string> ChatSDK::getSentHistory(int maxCount) {
+    std::vector<std::string> result;
+    JNIEnv* env = lc->getEnv();
+    if (!env) return result;
+
+    jobject chatGui = getChatGui(env);
     if (!chatGui) return result;
 
     jclass gncCls = lc->GetClass("net.minecraft.client.gui.GuiNewChat");

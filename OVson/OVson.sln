@@ -1,0 +1,34 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.9.34728.123
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "OVson", "OVson\OVson.vcxproj", "{BE95A68D-BFEC-4F58-A4F8-C318E9BFC9EE}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "OVsonLoader", "OVsonLoader\OVsonLoader.vcxproj", "{A1B2C3D4-E5F6-47A8-9B0C-112233445566}"
+	ProjectSection(ProjectDependencies) = postProject
+		{BE95A68D-BFEC-4F58-A4F8-C318E9BFC9EE} = {BE95A68D-BFEC-4F58-A4F8-C318E9BFC9EE}
+	EndProjectSection
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{BE95A68D-BFEC-4F58-A4F8-C318E9BFC9EE}.Debug|x64.ActiveCfg = Debug|x64
+		{BE95A68D-BFEC-4F58-A4F8-C318E9BFC9EE}.Debug|x64.Build.0 = Debug|x64
+		{BE95A68D-BFEC-4F58-A4F8-C318E9BFC9EE}.Release|x64.ActiveCfg = Release|x64
+		{BE95A68D-BFEC-4F58-A4F8-C318E9BFC9EE}.Release|x64.Build.0 = Release|x64
+		{A1B2C3D4-E5F6-47A8-9B0C-112233445566}.Debug|x64.ActiveCfg = Debug|x64
+		{A1B2C3D4-E5F6-47A8-9B0C-112233445566}.Debug|x64.Build.0 = Debug|x64
+		{A1B2C3D4-E5F6-47A8-9B0C-112233445566}.Release|x64.ActiveCfg = Release|x64
+		{A1B2C3D4-E5F6-47A8-9B0C-112233445566}.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {3F4942E2-093B-42A7-9D93-A7BD955268B8}
+	EndGlobalSection
+EndGlobal

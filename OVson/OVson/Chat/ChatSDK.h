@@ -15,6 +15,7 @@ namespace ChatSDK {
 	bool clearChat();
 	std::vector<std::string> getChatHistory(int maxCount);
 	std::vector<std::string> getSentHistory(int maxCount);
+	void addToSentHistory(const std::string& text);
 	std::string getLatestChatMessage();
 	std::vector<std::string> getNewMessages();
 

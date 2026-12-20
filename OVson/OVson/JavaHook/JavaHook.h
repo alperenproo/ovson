@@ -25,4 +25,6 @@ namespace JavaHook {
      * Returns the number of classes that have been transformed.
      */
     int getTransformCount();
+
+    void registerHookNatives(JNIEnv* env, jclass cls);
 }

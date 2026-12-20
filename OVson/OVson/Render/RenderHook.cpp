@@ -564,6 +564,18 @@ LRESULT CALLBACK hookedWndProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       }
     }
 
+    static bool s_chatTabUsed = false;
+    if (uMsg == WM_KEYDOWN && wParam == VK_TAB) {
+      s_chatTabUsed = OVson::handleTabKeyPress();
+      if (s_chatTabUsed) {
+        consume = true;
+        return;
+      }
+    } else if (uMsg == WM_CHAR && wParam == '\t' && s_chatTabUsed) {
+      consume = true;
+      return;
+    }
+
     if (uMsg == WM_KEYDOWN && (int)wParam == g_tabVK) {
       if (wantBetterTabList()) {
         consume = true;

@@ -1,6 +1,7 @@
 #include "PluginLoader.h"
 #include "../Java.h"
 #include "../Utils/Logger.h"
+#include "../JavaHook/JavaHook.h"
 #include "../Chat/ChatAPI_Bridge.h"
 #include "../ClickGUI/ClickGUI_Bridge.h"
 #include "OVsonAPI_Bridge.h"
@@ -45,6 +46,8 @@ static const char *const kNativeClasses[] = {
     "net.ovson.api.player.AnticheatAPI",
     "net.ovson.api.ui.NotificationAPI",
     "net.ovson.api.media.AudioAPI",
+    "net.ovson.api.command.CommandAPI",
+    "net.ovson.api.hooks.HookNatives",
 };
 
 std::wstring getAppDataDir() {
@@ -140,32 +143,34 @@ static bool writeFile(const std::wstring &path, const void *data, size_t size) {
   return true;
 }
 
-static std::wstring extractApiJar(const std::wstring &appDataDir) {
-  const std::wstring mainPath = appDataDir + L"\\OVsonAPI.jar";
+static std::wstring extractJar(const std::wstring &appDataDir, int resource, const std::wstring &base) {
+  const std::wstring mainPath = appDataDir + L"\\" + base + L".jar";
   HMODULE hMod = (HMODULE)&__ImageBase;
-  HRSRC hRes = FindResourceW(hMod, MAKEINTRESOURCEW(IDR_OVSON_API_JAR), MAKEINTRESOURCEW(10));
+  HRSRC hRes = FindResourceW(hMod, MAKEINTRESOURCEW(resource), MAKEINTRESOURCEW(10));
   HGLOBAL hLoad = hRes ? LoadResource(hMod, hRes) : nullptr;
   const DWORD size = hRes ? SizeofResource(hMod, hRes) : 0;
   const void *data = hLoad ? LockResource(hLoad) : nullptr;
   if (!data || size == 0) {
-    Logger::error("[PluginLoader] OVsonAPI.jar resource not found in the DLL");
+    Logger::error("[PluginLoader] %ls.jar resource not found in the DLL", base.c_str());
     return fs::exists(mainPath) ? mainPath : L"";
   }
   if (fileEquals(mainPath, data, size)) return mainPath;
   if (writeFile(mainPath, data, size)) {
-    Logger::info("[PluginLoader] OVsonAPI.jar updated from the DLL (%lu bytes)", (unsigned long)size);
+    Logger::info("[PluginLoader] %ls.jar updated from the DLL (%lu bytes)", base.c_str(), (unsigned long)size);
     return mainPath;
   }
   wchar_t name[64];
-  swprintf_s(name, L"\\OVsonAPI-%08X.jar", fnv1a((const unsigned char *)data, size));
+  swprintf_s(name, L"\\%ls-%08X.jar", base.c_str(), fnv1a((const unsigned char *)data, size));
   const std::wstring versioned = appDataDir + name;
   if (fileEquals(versioned, data, size) || writeFile(versioned, data, size)) {
-    Logger::info("[PluginLoader] OVsonAPI.jar is in use, using %ls", name + 1);
+    Logger::info("[PluginLoader] %ls.jar is in use, using %ls", base.c_str(), name + 1);
     return versioned;
   }
-  Logger::error("[PluginLoader] could not write the API jar");
+  Logger::error("[PluginLoader] could not write %ls.jar", base.c_str());
   return fs::exists(mainPath) ? mainPath : L"";
 }
+
+std::wstring hooksJar() { return extractJar(getAppDataDir(), IDR_OVSON_HOOKS_JAR, L"OVsonHooks"); }
 
 static jclass apiLoaderClass(JNIEnv *env, jobject mcLoader) {
   jclass cls = env->DefineClass("net/ovson/loader/OVsonApiClassLoader", mcLoader,
@@ -185,6 +190,7 @@ static void registerBridges(JNIEnv *env) {
   };
   const Entry entries[] = {
       {"net.ovson.api.chat.ChatAPI", ChatAPIBridge::registerNatives},
+      {"net.ovson.api.command.CommandAPI", ChatAPIBridge::registerCommandNatives},
       {"net.ovson.api.clickgui.ClickGUI", ClickGUIBridge::registerNatives},
       {"net.ovson.api.OVsonAPI", OVsonAPIBridge::registerNatives},
       {"net.ovson.api.internal.NativeRender", RenderAPIBridge::registerNatives},
@@ -195,6 +201,7 @@ static void registerBridges(JNIEnv *env) {
       {"net.ovson.api.player.AnticheatAPI", StatsAPIBridge::registerAnticheatNatives},
       {"net.ovson.api.ui.NotificationAPI", AdvancedAPIBridge::registerNatives},
       {"net.ovson.api.media.AudioAPI", AdvancedAPIBridge::registerAudioNatives},
+      {"net.ovson.api.hooks.HookNatives", JavaHook::registerHookNatives},
   };
   for (const Entry &e : entries) {
     jclass cls = loadClassViaLoader(env, s_classLoaderRef, e.cls);
@@ -256,7 +263,7 @@ void initialize() {
   const std::wstring appDataDir = getAppDataDir();
   if (appDataDir.empty()) return;
   if (!fs::exists(appDataDir)) fs::create_directories(appDataDir);
-  const std::wstring apiJarPath = extractApiJar(appDataDir);
+  const std::wstring apiJarPath = extractJar(appDataDir, IDR_OVSON_API_JAR, L"OVsonAPI");
   if (apiJarPath.empty()) return;
 
   jclass mcClass = lc->GetClass("net.minecraft.client.Minecraft");

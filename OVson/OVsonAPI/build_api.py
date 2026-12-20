@@ -38,6 +38,49 @@ for root, dirs, fnames in os.walk('bin'):
         if fn == 'module-info.class':
             os.remove(os.path.join(root, fn))
 
+# The hook classes are visible to the whole game (bootstrap class loader), and so
+# is everything they use. Under its own name our ASM would mix with the client's:
+# Lunar loads some of its ASM classes late, gets ours for those and crashes
+# (IllegalAccessError). So the hook package uses a renamed copy.
+def rename_asm(data):
+    out, pos, i = bytearray(data[:10]), 10, 1
+    count = int.from_bytes(data[8:10], 'big')
+    sizes = {3: 4, 4: 4, 5: 8, 6: 8, 7: 2, 8: 2, 9: 4, 10: 4, 11: 4, 12: 4, 15: 3, 16: 2, 17: 4, 18: 4, 19: 2, 20: 2}
+    while i < count:  # every name in a class file is a Utf8 constant
+        tag = data[pos]
+        if tag == 1:
+            n = int.from_bytes(data[pos + 1:pos + 3], 'big')
+            text = data[pos + 3:pos + 3 + n].replace(b'org/objectweb/asm/', b'net/ovson/asm/')
+            out += b'\x01' + len(text).to_bytes(2, 'big') + text
+            pos += 3 + n
+        else:
+            out += data[pos:pos + 1 + sizes[tag]]
+            pos += 1 + sizes[tag]
+        i += 2 if tag in (5, 6) else 1
+    return bytes(out + data[pos:])
+
+hook_dir = 'bin/net/ovson/api/hook'
+for fn in os.listdir(hook_dir):
+    with open(os.path.join(hook_dir, fn), 'rb') as f:
+        data = f.read()
+    with open(os.path.join(hook_dir, fn), 'wb') as f:
+        f.write(rename_asm(data))
+for root, dirs, fnames in os.walk('bin/org/objectweb/asm'):
+    for fn in fnames:
+        src_path = os.path.join(root, fn)
+        dst_path = os.path.join('bin/net/ovson/asm', os.path.relpath(src_path, 'bin/org/objectweb/asm'))
+        os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+        with open(src_path, 'rb') as f:
+            data = f.read()
+        with open(dst_path, 'wb') as f:
+            f.write(rename_asm(data))
+
+# What the game itself may see, and nothing else
+hooks_jar = subprocess.run(['jar', 'cf', '../OVsonHooks.jar', '-C', 'bin', 'net/ovson/api/hook', '-C', 'bin', 'net/ovson/asm'])
+if hooks_jar.returncode != 0:
+    print('OVsonHooks.jar failed!')
+    sys.exit(1)
+
 res2 = subprocess.run(['jar', 'cf', 'OVsonAPI.jar', '-C', 'bin', '.'], capture_output=True, text=True)
 print('Jar return code:', res2.returncode)
 

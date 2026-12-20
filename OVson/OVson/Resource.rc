@@ -21,8 +21,8 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 /////////////////////////////////////////////////////////////////////////////
 
 1 VERSIONINFO
- FILEVERSION    3,2,0,0
- PRODUCTVERSION 3,2,0,0
+ FILEVERSION    3,2,1,0
+ PRODUCTVERSION 3,2,1,0
  FILEFLAGSMASK  0x3fL
 #ifdef _DEBUG
  FILEFLAGS      0x1L   // VS_FF_DEBUG
@@ -40,16 +40,16 @@ BEGIN
             VALUE "CompanyName",        "alperenproo"
             VALUE "CompanyShortName",   "alperenproo"
             VALUE "FileDescription",    "OVson Overlay Module"
-            VALUE "FileVersion",        "3.2.0.0"
+            VALUE "FileVersion",        "3.2.1.0"
             VALUE "InternalName",       "OVson"
             VALUE "LegalCopyright",     "Copyright (C) 2026 alperenproo. All rights reserved."
             VALUE "LegalTrademarks",    "OVson is a trademark of alperenproo."
             VALUE "OriginalFilename",   "OVson.dll"
             VALUE "ProductName",        "OVson"
             VALUE "ProductShortName",   "OVson"
-            VALUE "ProductVersion",     "3.2.0.0"
+            VALUE "ProductVersion",     "3.2.1.0"
             VALUE "Comments",           "In-game Bedwars stats overlay. Must be injected by OVsonLoader. See LICENSE.txt for terms."
-            VALUE "Assembly Version",   "3.2.0.0"
+            VALUE "Assembly Version",   "3.2.1.0"
             VALUE "Build Description",  "Release"
             VALUE "Build Date",         "2026"
             VALUE "Language",           "English (United States)"
@@ -62,12 +62,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",        "alperenproo"
             VALUE "FileDescription",    "OVson Kaplama Modulu"
-            VALUE "FileVersion",        "3.2.0.0"
+            VALUE "FileVersion",        "3.2.1.0"
             VALUE "InternalName",       "OVson"
             VALUE "LegalCopyright",     "Telif Hakki (C) 2026 alperenproo. Tum haklari saklidir."
             VALUE "OriginalFilename",   "OVson.dll"
             VALUE "ProductName",        "OVson"
-            VALUE "ProductVersion",     "3.2.0.0"
+            VALUE "ProductVersion",     "3.2.1.0"
             VALUE "Comments",           "Minecraft Bedwars icin oyun ici istatistik kaplama modulu."
         END
     END
@@ -88,6 +88,7 @@ IDR_DISCORD_DLL         RCDATA                  "Resources\\discord-rpc.dll"
 #define OVSON_API_JAR_PATH "..\\OVsonAPI.jar"
 #endif
 IDR_OVSON_API_JAR       RCDATA                  OVSON_API_JAR_PATH
+IDR_OVSON_HOOKS_JAR     RCDATA                  "..\\OVsonHooks.jar"
 
 IDR_MEDIA_SHUFFLE       RCDATA                  "assets\\media\\shuffle.png"
 IDR_MEDIA_REPEAT        RCDATA                  "assets\\media\\repeat.png"

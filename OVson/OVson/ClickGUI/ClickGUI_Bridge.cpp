@@ -37,14 +37,17 @@ JNIEXPORT void JNICALL Java_net_ovson_api_clickgui_ClickGUI_registerModuleNative
     Render::ClickGUI::resetLayoutB();
 }
 
+static void JNICALL ClickGUI_close(JNIEnv*, jclass) { Render::ClickGUI::setOpen(false); }
+
 void registerNatives(JNIEnv* env, jclass cls) {
     if (!cls) return;
 
     JNINativeMethod methods[] = {
-        {(char*)"registerModuleNative", (char*)"(Lnet/ovson/api/clickgui/CustomModule;)V", (void*)&Java_net_ovson_api_clickgui_ClickGUI_registerModuleNative}
+        {(char*)"registerModuleNative", (char*)"(Lnet/ovson/api/clickgui/CustomModule;)V", (void*)&Java_net_ovson_api_clickgui_ClickGUI_registerModuleNative},
+        {(char*)"close0", (char*)"()V", (void*)&ClickGUI_close}
     };
 
-    jint res = PluginLoader::registerNativesSafe(env, cls, methods, 1, "ClickGUI") == 1 ? JNI_OK : JNI_ERR;
+    jint res = PluginLoader::registerNativesSafe(env, cls, methods, 2, "ClickGUI") == 2 ? JNI_OK : JNI_ERR;
     if (res != JNI_OK || env->ExceptionCheck()) {
         Logger::error("[ClickGUIBridge] Failed to register ClickGUI native methods!");
         if (env->ExceptionCheck()) env->ExceptionClear();

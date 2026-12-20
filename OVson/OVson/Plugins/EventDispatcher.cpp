@@ -16,6 +16,7 @@ struct EventClass {
 };
 
 EventClass s_chatReceived, s_key, s_keyPress, s_mouse, s_anticheat;
+jmethodID s_chatModified = nullptr, s_chatJson = nullptr;
 jclass s_runtimeCls = nullptr;
 jmethodID s_runtimeFrame = nullptr;
 jmethodID s_runtimeShutdown = nullptr;
@@ -73,7 +74,12 @@ namespace EventDispatcher {
 void initialize() {
   JNIEnv *env = lc ? lc->getEnv() : nullptr;
   if (!env) return;
-  load(env, "net.ovson.api.event.ChatReceivedEvent", "(Ljava/lang/String;)V", s_chatReceived, true);
+  load(env, "net.ovson.api.event.ChatReceivedEvent", "(Ljava/lang/String;Ljava/lang/String;)V", s_chatReceived, true);
+  if (s_chatReceived.cls) {
+    s_chatModified = env->GetMethodID(s_chatReceived.cls, "isModified", "()Z");
+    s_chatJson = env->GetMethodID(s_chatReceived.cls, "getJson", "()Ljava/lang/String;");
+    if (env->ExceptionCheck()) env->ExceptionClear();
+  }
   load(env, "net.ovson.api.event.input.KeyEvent", "(Ljava/lang/String;IZZ)V", s_key, false);
   load(env, "net.ovson.api.event.input.KeyPressEvent", "(CI)V", s_keyPress, true);
   load(env, "net.ovson.api.event.input.MouseEvent", "(IZIII)V", s_mouse, true);
@@ -103,6 +109,7 @@ void shutdown() {
     Sleep(100);
   }
   release(env, s_chatReceived);
+  s_chatModified = s_chatJson = nullptr;
   release(env, s_key);
   release(env, s_keyPress);
   release(env, s_mouse);
@@ -129,14 +136,32 @@ void runFrame() {
   }
 }
 
-bool postChatReceivedEvent(const std::string &message) {
+bool postChatReceivedEvent(const std::string &message, std::string &json) {
   try {
     JNIEnv *env = ready(s_chatReceived);
     if (!env || !PluginLoader::hasPlugins()) return false;
-    jstring jMsg = Lunar::createSafeJString(env, message);
-    if (!jMsg) return false;
-    jobject event = env->NewObject(s_chatReceived.cls, s_chatReceived.ctor, jMsg);
+    jstring jMsg = env->NewStringUTF(message.c_str());
+    jstring jJson = jMsg ? env->NewStringUTF(json.c_str()) : nullptr;
+    if (!jJson) {
+      if (env->ExceptionCheck()) env->ExceptionClear();
+      if (jMsg) env->DeleteLocalRef(jMsg);
+      return false;
+    }
+    jobject event = env->NewObject(s_chatReceived.cls, s_chatReceived.ctor, jMsg, jJson);
+    jobject keep = event ? env->NewLocalRef(event) : nullptr;
     const bool cancelled = postAndCheck(env, s_chatReceived, event);
+    if (keep && !cancelled && s_chatModified && s_chatJson && env->CallBooleanMethod(keep, s_chatModified)) {
+      jstring changed = (jstring)env->CallObjectMethod(keep, s_chatJson);
+      const char *chars = changed ? env->GetStringUTFChars(changed, nullptr) : nullptr;
+      if (chars) {
+        json.assign(chars);
+        env->ReleaseStringUTFChars(changed, chars);
+      }
+      if (changed) env->DeleteLocalRef(changed);
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (keep) env->DeleteLocalRef(keep);
+    env->DeleteLocalRef(jJson);
     env->DeleteLocalRef(jMsg);
     return cancelled;
   } catch (...) {

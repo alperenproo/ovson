@@ -387,15 +387,18 @@ static bool parseMonthlyResponse(const std::string &body, MonthlyStats &result) 
   return true;
 }
 
-std::optional<MonthlyStats> getMonthlyStats(const std::string &player, bool wait) {
+std::optional<MonthlyStats> getSessionStats(Period period, const std::string &player, bool wait) {
   if (player.empty()) return std::nullopt;
   std::string apiKey = Config::getUrchinApiKey();
   if (apiKey.empty()) {
-    Logger::tagDebug("[Urchin] Monthly stats fetch skipped: API key empty");
+    Logger::tagDebug("[Urchin] Session stats fetch skipped: API key empty");
     return std::nullopt;
   }
 
-  std::string lowerUser = toLower(player);
+  const std::string periodName = period == Period::Daily    ? "daily"
+                                 : period == Period::Weekly ? "weekly"
+                                                            : "monthly";
+  std::string lowerUser = periodName + ":" + toLower(player);
   auto now = std::chrono::steady_clock::now();
 
   {
@@ -404,7 +407,7 @@ std::optional<MonthlyStats> getMonthlyStats(const std::string &player, bool wait
     if (it != g_monthlyCache.end()) {
       auto age = std::chrono::duration_cast<std::chrono::seconds>(now - it->second.timestamp).count();
       if (age < MONTHLY_CACHE_EXPIRY_SECONDS) {
-        Logger::tagDebug("[Urchin] Monthly stats cache hit for '%s' (age %llds, fkdr: %.2f)", player.c_str(), (long long)age, it->second.data.fkdr);
+        Logger::tagDebug("[Urchin] Session stats cache hit for '%s' (age %llds, fkdr: %.2f)", player.c_str(), (long long)age, it->second.data.fkdr);
         if (it->second.data.hasData) return it->second.data;
         return std::nullopt;
       }
@@ -425,7 +428,7 @@ std::optional<MonthlyStats> getMonthlyStats(const std::string &player, bool wait
     g_pendingMonthlyFetches[lowerUser] = now;
   }
 
-  std::string url = "https://api.urchin.gg/v3/player/sessions/monthly?player=" + player;
+  std::string url = "https://api.urchin.gg/v3/player/sessions/" + periodName + "?player=" + player;
 
   if (wait) {
     std::string body;
@@ -458,7 +461,7 @@ std::optional<MonthlyStats> getMonthlyStats(const std::string &player, bool wait
     }
 
     if (parsed) {
-      Logger::tagDebug("[Urchin] Monthly stats success for '%s': FK=%d, FD=%d, FKDR=%.2f", player.c_str(), result.finalKills, result.finalDeaths, result.fkdr);
+      Logger::tagDebug("[Urchin] Session stats success for '%s': FK=%d, FD=%d, FKDR=%.2f", player.c_str(), result.finalKills, result.finalDeaths, result.fkdr);
       return result;
     }
     return std::nullopt;
@@ -506,13 +509,17 @@ std::optional<MonthlyStats> getMonthlyStats(const std::string &player, bool wait
         g_pendingMonthlyFetches.erase(lowerUser);
       }
       if (parsed) {
-        Logger::tagDebug("[Urchin] Async monthly stats success for '%s': FK=%d, FD=%d, FKDR=%.2f", player.c_str(), result.finalKills, result.finalDeaths, result.fkdr);
+        Logger::tagDebug("[Urchin] Async session stats success for '%s': FK=%d, FD=%d, FKDR=%.2f", player.c_str(), result.finalKills, result.finalDeaths, result.fkdr);
       }
     });
     ThreadTracker::decrement();
   }).detach();
 
   return std::nullopt;
+}
+
+std::optional<MonthlyStats> getMonthlyStats(const std::string &player, bool wait) {
+  return getSessionStats(Period::Monthly, player, wait);
 }
 
 void clearMonthlyCache() {

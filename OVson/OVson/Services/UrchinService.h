@@ -38,6 +38,9 @@ struct MonthlyStats {
 
 std::optional<PlayerTags> getPlayerTags(const std::string &username,
                                         bool wait = false);
+enum class Period { Daily, Weekly, Monthly };
+std::optional<MonthlyStats> getSessionStats(Period period, const std::string &player,
+                                            bool wait = false);
 std::optional<MonthlyStats> getMonthlyStats(const std::string &player,
                                             bool wait = false);
 void clearCache();

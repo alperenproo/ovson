@@ -1,5 +1,7 @@
 package net.ovson.api.event;
 
+import net.ovson.api.event.render.Render3DEvent;
+
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.*;
@@ -117,6 +119,7 @@ public final class EventBus {
                 Throwable cause = e instanceof InvocationTargetException && e.getCause() != null ? e.getCause() : e;
                 report(lm, event, cause);
             }
+            if (event instanceof Render3DEvent) net.ovson.api.render.Render3D.reset();
         }
     }
 

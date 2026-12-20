@@ -11,6 +11,7 @@
 #include "../Services/SeraphService.h"
 #include "../Services/UrchinService.h"
 #include "../Utils/BedwarsPrestiges.h"
+#include "../Utils/JniGuard.h"
 #include "../Utils/LobbyDebug.h"
 #include "../Utils/Logger.h"
 
@@ -298,6 +299,35 @@ void TabNames::fillNow() {
   if (players) env->DeleteLocalRef(players);
   if (net) env->DeleteLocalRef(net);
   if (mc) env->DeleteLocalRef(mc);
+}
+
+std::vector<std::string> TabNames::playerNames() {
+  std::vector<std::string> names;
+  JNIEnv *env = lc ? lc->getEnv() : nullptr;
+  if (!g_initialized || !env || env->ExceptionCheck()) return names;
+  if (!theMc || !m_getNet || !m_getMap || !m_iter || !m_has || !m_next || !m_getProf || !m_getName)
+    return names;
+
+  JniGuard::JniScope scope(env);
+  jobject mc = env->GetStaticObjectField(mcCls, theMc);
+  jobject net = mc ? env->CallObjectMethod(mc, m_getNet) : nullptr;
+  jobject players = net && !env->ExceptionCheck() ? env->CallObjectMethod(net, m_getMap) : nullptr;
+  jobject iter = players && !env->ExceptionCheck() ? env->CallObjectMethod(players, m_iter) : nullptr;
+  while (iter && !env->ExceptionCheck() && names.size() < 500 && env->CallBooleanMethod(iter, m_has)) {
+    JniGuard::JniLocalFrame frame(env, 8);
+    if (env->ExceptionCheck()) break;
+    jobject info = env->CallObjectMethod(iter, m_next);
+    jobject profile = info && !env->ExceptionCheck() ? env->CallObjectMethod(info, m_getProf) : nullptr;
+    jstring jname = profile && !env->ExceptionCheck() ? (jstring)env->CallObjectMethod(profile, m_getName) : nullptr;
+    if (!jname || env->ExceptionCheck()) continue;
+    const char *utf = env->GetStringUTFChars(jname, nullptr);
+    std::string name = utf ? utf : "";
+    if (utf) env->ReleaseStringUTFChars(jname, utf);
+    const bool valid = name.size() >= 2 && name.size() <= 16 &&
+                       std::all_of(name.begin(), name.end(), [](unsigned char c) { return isalnum(c) || c == '_'; });
+    if (valid) names.push_back(fullName(name));
+  }
+  return names;
 }
 
 void updateTabListStats() {

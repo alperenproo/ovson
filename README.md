@@ -64,7 +64,8 @@ Windows x64 and Minecraft **1.8.9** only.
 **Stats**
 - Overlay, tab list, name tags and chat, each with its own columns: star,
   final kills, FKDR, wins, WLR, winstreak, beds, ping, tags and more
-- BetterTab: a full stats table in place of the vanilla tab list
+- BetterTab: a full stats table in place of the vanilla tab list, with a
+  compact mode. Games with many players (Castle) get two tables side by side
 - Sort by team, star, finals, FKDR, wins, WLR or winstreak
 - Pre-game stats of players who write in the lobby chat
 - Player search in the menu, and a team report for party or team chat
@@ -102,9 +103,9 @@ Type these in the game chat. `.help` lists all of them.
 
 | Command | |
 | --- | --- |
-| `.stats <player>` | Bed Wars stats of a player |
+| `.stats <player> [1s\|2s\|3s\|4s\|4v4]` | Bed Wars stats of a player, overall or in one mode |
 | `.urchin <player>`, `.seraph <player>` | tags of a player |
-| `.mfkdr [player]` | monthly FKDR |
+| `.dfkdr [player]`, `.wfkdr [player]`, `.mfkdr [player]` | daily, weekly and monthly FKDR |
 | `.ovmode gui\|chat\|invisible` | where the stats are shown |
 | `.tab on\|off` | stats in the tab list |
 | `.tab display <stat>`, `.tab sort <stat>`, `.tab order asc\|desc` | which stat, and how it is sorted |
@@ -115,6 +116,8 @@ Type these in the game chat. `.help` lists all of them.
 | `.api new <key>`, `.noapikey` | set an API key, switch keyless mode |
 | `.irc help`, `.msg <user> <message>` | IRC |
 | `.clickgui on\|off`, `.clearcache`, `.debugging on\|off` | menu, cached stats, debug messages |
+
+The up arrow in chat brings back earlier commands, and Tab completes them.
 
 `.commands off` turns the commands off; the menu turns them back on.
 
@@ -151,8 +154,9 @@ post it: it contains player names.
 
 Plugins are small Java programs that run in the game. The same jar works on
 every supported client, with no Minecraft jar or mappings needed. They can
-react to events and packets, draw on the HUD and in the world, add modules
-with settings to the menu, and use OVson's stats and teams.
+react to events and packets, hook Minecraft's methods, draw on the HUD and in
+the world, open their own screens, add modules with settings to the menu, and
+use OVson's stats and teams.
 
 ```java
 @PluginInfo(name = "MyPrefix", version = "1.0", author = "You", apiVersion = "1.2")
@@ -182,11 +186,11 @@ It has a quick start, examples and a guide for porting mods from other clients.
 
 You need:
 
-- Windows and Visual Studio 2022 with the *Desktop development with C++* workload
+- Windows and Visual Studio 2022 or newer with the *Desktop development with C++* workload
 - [Slint C++ 1.16.1](https://github.com/slint-ui/slint/releases/tag/v1.16.1), for the loader
 - JDK 9 or newer and Python 3, only if you change the plugin API
 
-Run these in a *Developer PowerShell for VS 2022*, in the folder with
+Run these in a *Developer PowerShell for VS*, in the folder with
 `OVson.sln`:
 
 ```powershell
@@ -200,9 +204,10 @@ msbuild OVson.sln /t:OVson /p:Configuration=Release /p:Platform=x64
 msbuild OVson.sln /t:OVsonLoader /p:Configuration=Release /p:Platform=x64
 ```
 
-Before step 3, copy `slint_cpp.dll` from Slint's `bin` folder into
-`OVsonLoader`. If Slint isn't in `C:\Program Files\Slint-cpp 1.16.1`, change
-`SlintRoot` in `OVsonLoader.vcxproj`.
+Both steps at once: open `OVson.sln` in Visual Studio, pick **Release** and
+**x64**, and build the solution. If Slint isn't in
+`C:\Program Files\Slint-cpp 1.16.1`, set the `SLINT_ROOT` environment variable
+to its folder.
 
 ### Project layout
 

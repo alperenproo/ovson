@@ -13,6 +13,16 @@ inline double calculateExactNetworkLevel(double exp) {
 inline int calculateNetworkLevel(double exp) {
   return (int)std::floor(calculateExactNetworkLevel(exp));
 }
+enum class BedwarsMode { Solo, Doubles, Threes, Fours, FourVFour };
+inline constexpr int kBedwarsModes = 5;
+
+struct BedwarsModeStats {
+  int finalKills = 0;
+  int finalDeaths = 0;
+  int wins = 0;
+  int losses = 0;
+};
+
 struct PlayerStats {
   std::string tagsDisplay;
   std::string uuid;
@@ -30,6 +40,8 @@ struct PlayerStats {
   int bedwarsBedsLost = 0;
   int bedwarsWins = 0;
   int bedwarsLosses = 0;
+  BedwarsModeStats bedwarsModes[kBedwarsModes];
+  bool hasBedwarsModes = false;
   int inGameHealth = 20;
   bool healthKnown = false;   // true once a real scoreboard HP was read
   int winstreak = 0;

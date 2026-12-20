@@ -5,6 +5,7 @@
 #include "StatsTracker.internal.h"
 
 #include "../Chat/ChatSDK.h"
+#include "../Chat/ChatAPI_Bridge.h"
 #include "../Chat/Commands.h"
 #include "../Config/Config.h"
 #include "../Java.h"
@@ -15,6 +16,7 @@
 #include "../Utils/Logger.h"
 #include "../Utils/NumberDenicker.h"
 #include "../Utils/ColoredHitboxes.h"
+#include "../Utils/JniGuard.h"
 
 #include <Windows.h>
 #include <cctype>
@@ -499,6 +501,7 @@ bool handleEnterKeyPress() {
       env->DeleteLocalRef(empty);
     }
 
+    ChatSDK::addToSentHistory(cmdText);
     ChatHook::onClientSendMessage(cmdText);
 
     jmethodID mDisplay = lc->GetMethodID(
@@ -598,6 +601,68 @@ bool handleEnterKeyPress() {
   env->DeleteLocalRef(screen);
   env->DeleteLocalRef(mcObj);
   return false;
+}
+
+bool handleTabKeyPress() {
+  if (!Config::isCommandsEnabled() || !isChatOpen())
+    return false;
+  JNIEnv *env = lc->getEnv();
+  jclass mcCls = env ? lc->GetClass("net.minecraft.client.Minecraft") : nullptr;
+  if (!mcCls)
+    return false;
+
+  JniGuard::JniScope scope(env);
+  jobject mcObj = lc->GetStaticObjectField(mcCls, "theMinecraft",
+                                           "Lnet/minecraft/client/Minecraft;",
+                                           "field_71432_P", "S", "Lave;");
+  jobject screen = mcObj ? lc->GetObjectField(mcObj, "currentScreen",
+                                              "Lnet/minecraft/client/gui/GuiScreen;",
+                                              "field_71462_r", "m", "Laxu;")
+                         : nullptr;
+  if (!screen)
+    return false;
+  jclass screenCls = env->GetObjectClass(screen);
+  jfieldID f_input = lc->GetFieldID(screenCls, "inputField",
+                                    "Lnet/minecraft/client/gui/GuiTextField;",
+                                    "field_146415_a", "a", "Lavw;");
+  if (!f_input)
+    f_input = lc->FindFieldBySignature(screenCls, "Lnet/minecraft/client/gui/GuiTextField;");
+  if (!f_input)
+    f_input = lc->FindFieldBySignature(screenCls, "Lavw;");
+  jobject input = f_input ? env->GetObjectField(screen, f_input) : nullptr;
+  if (!input)
+    return false;
+
+  jclass tfCls = env->GetObjectClass(input);
+  jmethodID getText = lc->GetMethodID(tfCls, "getText", "()Ljava/lang/String;", "func_146179_b", "b");
+  jmethodID setText = lc->GetMethodID(tfCls, "setText", "(Ljava/lang/String;)V", "func_146180_a", "a");
+  jstring jtxt = getText && setText ? (jstring)env->CallObjectMethod(input, getText) : nullptr;
+  if (!jtxt || env->ExceptionCheck())
+    return false;
+  const char *utf = env->GetStringUTFChars(jtxt, nullptr);
+  const std::string text = utf ? utf : "";
+  if (utf)
+    env->ReleaseStringUTFChars(jtxt, utf);
+
+  const std::string &prefix = ::Config::getCommandPrefix();
+  if (prefix.empty() || text.compare(0, prefix.size(), prefix) != 0 ||
+      text.compare(prefix.size(), prefix.size(), prefix) == 0)
+    return false;
+
+  static std::vector<std::string> s_matches;
+  static size_t s_index = 0;
+  if (s_matches.size() > 1 && s_matches[s_index] == text) {
+    s_index = (s_index + 1) % s_matches.size();
+  } else {
+    s_matches = CommandRegistry::instance().complete(text, ChatAPIBridge::pluginCommandNames(),
+                                                     TabNames::playerNames());
+    s_index = 0;
+  }
+  if (!s_matches.empty()) {
+    if (jstring jnew = Lunar::createSafeJString(env, s_matches[s_index]))
+      env->CallVoidMethod(input, setText, jnew);
+  }
+  return true;
 }
 
 bool isChatOpen() {

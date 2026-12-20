@@ -6,10 +6,16 @@ import net.ovson.api.event.player.*;
 import net.ovson.api.event.render.PostRenderEntityEvent;
 import net.ovson.api.event.render.PreRenderEntityEvent;
 import net.ovson.api.event.render.Render3DEvent;
+import net.ovson.api.event.render.RenderEntityEvent;
 import net.ovson.api.event.render.ScreenRenderEvent;
 import net.ovson.api.event.world.ScoreboardEvent;
 import net.ovson.api.event.world.WorldJoinEvent;
 import net.ovson.api.event.world.WorldLeaveEvent;
+import net.ovson.api.hooks.Hook;
+import net.ovson.api.hooks.HookCall;
+import net.ovson.api.hooks.HookManager;
+import net.ovson.api.ui.Hud;
+import net.ovson.api.ui.Screen;
 import net.ovson.api.model.Entity;
 import net.ovson.api.model.MovementInput;
 
@@ -67,6 +73,7 @@ public final class ApiRuntime {
         try {
             Game.markMainThread();
             Game.drainMainQueue();
+            Gpu.collect();
             PacketHook.ensureInstalled();
 
             Object mc = Game.mc();
@@ -85,6 +92,7 @@ public final class ApiRuntime {
             Object world = Game.world();
             if (world != null) updateCamera(mc, scale);
             installWorldHook();
+            updateEntityHook();
             // 3D normally runs inside world rendering (WorldRenderHook); this
             // is the fallback when that hook is not installed.
             if (!renderedInWorld && world != null && Game.player() != null && wants3D()) {
@@ -94,16 +102,29 @@ public final class ApiRuntime {
                         post3D(pt);
                     } finally {
                         NativeRender.end3D();
+                        GlCache.restore();
                     }
                 }
             }
             renderedInWorld = false;
             cameraLive = false;
 
-            if (has(Render2DEvent.class)) {
+            boolean hud = Hud.wantsFrame();
+            if (hud || has(Render2DEvent.class)) {
                 NativeRender.begin2D(scale);
                 try {
-                    post(new Render2DEvent(pt));
+                    if (has(Render2DEvent.class)) post(new Render2DEvent(pt));
+                    if (hud) Hud.render();
+                } finally {
+                    NativeRender.end2D();
+                    GlCache.restore();
+                }
+            }
+            if (Screen.anyOpen()) {
+                int[] m = net.ovson.api.input.KeybindAPI.getMousePosition();
+                NativeRender.begin2D(scale);
+                try {
+                    Screen.renderCurrent(m[0] / scale, m[1] / scale, pt);
                 } finally {
                     NativeRender.end2D();
                     GlCache.restore();
@@ -171,9 +192,36 @@ public final class ApiRuntime {
     /** Called when OVson is uninjected. */
     public static void shutdown() {
         PacketHook.uninstall();
+        HookManager.shutdown();
+        Screen.shutdown();
         setWorldHookListener(null);
         worldHookField = null;
         worldHookTries = 30;  // no new lookups after uninject
+    }
+
+    // ------------------------------------------------------ entity render
+
+    private static Hook entityHook;
+
+    /** Minecraft's entity rendering is only hooked while a plugin listens to RenderEntityEvent. */
+    private static void updateEntityHook() {
+        boolean wanted = has(RenderEntityEvent.class);
+        if (wanted == (entityHook != null)) return;
+        if (wanted) {
+            entityHook = HookManager.addInternal("net.minecraft.client.renderer.entity.RenderManager", "doRenderEntity",
+                    "(Lnet/minecraft/entity/Entity;DDDFFZ)Z", ApiRuntime::onRenderEntity);
+        } else {
+            entityHook.remove();
+            entityHook = null;
+        }
+    }
+
+    private static void onRenderEntity(HookCall call) {
+        Entity entity = Game.toApi(call.getArg(0));
+        if (entity == null) return;
+        RenderEntityEvent e = new RenderEntityEvent(entity);
+        post(e);
+        if (e.isCancelled()) call.cancel();
     }
 
     // ------------------------------------------------------- world render
@@ -280,6 +328,7 @@ public final class ApiRuntime {
                 Mc.debug("Render3DEvent failed: " + t);
             } finally {
                 NativeRender.end3D();
+                GlCache.restore();
             }
         }
     }
@@ -288,6 +337,7 @@ public final class ApiRuntime {
 
     private static void onTick() {
         post(new TickEvent());
+        net.ovson.api.util.Scheduler.tick();
         Object player = Game.player();
         if (player == null || Game.world() == null) return;
 

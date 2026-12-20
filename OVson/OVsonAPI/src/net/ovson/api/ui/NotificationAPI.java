@@ -7,11 +7,16 @@ public class NotificationAPI {
         sendNotification(title, message, 0, 3.0f);
     }
 
+    /** Since API 1.4. */
+    public static void success(String title, String message) {
+        sendNotification(title, message, 1, 3.0f);
+    }
+
     public static void warning(String title, String message) {
-        sendNotification(title, message, 1, 3.5f);
+        sendNotification(title, message, 2, 3.5f);
     }
 
     public static void error(String title, String message) {
-        sendNotification(title, message, 2, 4.0f);
+        sendNotification(title, message, 3, 4.0f);
     }
 }

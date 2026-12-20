@@ -254,6 +254,7 @@ static bool g_preGameChatStatsEnabled = true;
 static bool g_lobbyMentionStatsEnabled = true;
 static bool g_smartChatBypassEnabled = false;
 static bool g_betterTabModeEnabled = false;
+static bool g_betterTabCompact = false;
 static float g_betterTabX = -1.0f;
 static float g_betterTabY = -1.0f;
 static float g_betterTabScale = 1.0f;
@@ -501,6 +502,7 @@ const std::vector<Setting> &settingsTable() {
       def("lobbyMentionStatsEnabled", &g_lobbyMentionStatsEnabled, true),
       def("smartChatBypassEnabled", &g_smartChatBypassEnabled, false),
       def("betterTabModeEnabled", &g_betterTabModeEnabled, false),
+      def("betterTabCompact", &g_betterTabCompact, false),
       def("betterTabX", &g_betterTabX, -1.0f),
       def("betterTabY", &g_betterTabY, -1.0f),
       def("betterTabScale", &g_betterTabScale, 1.0f),
@@ -2028,6 +2030,11 @@ void Config::setSmartChatBypassEnabled(bool enabled) {
 bool Config::isBetterTabModeEnabled() { return g_betterTabModeEnabled; }
 void Config::setBetterTabModeEnabled(bool enabled) {
   g_betterTabModeEnabled = enabled;
+  save();
+}
+bool Config::isBetterTabCompact() { return g_betterTabCompact; }
+void Config::setBetterTabCompact(bool compact) {
+  g_betterTabCompact = compact;
   save();
 }
 float Config::getBetterTabX() { return g_betterTabX; }

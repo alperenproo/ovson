@@ -42,6 +42,9 @@ void setTabEnabled(bool enabled);
 bool isBetterTabModeEnabled();
 void setBetterTabModeEnabled(bool enabled);
 
+bool isBetterTabCompact();
+void setBetterTabCompact(bool compact);
+
 float getBetterTabX();
 void setBetterTabX(float x);
 float getBetterTabY();

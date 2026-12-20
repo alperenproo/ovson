@@ -598,6 +598,8 @@ static void ensureLbWindows() {
                         &Config::setTabEnabled,
                         {subToggle("BetterTab", &Config::isBetterTabModeEnabled,
                                    &Config::setBetterTabModeEnabled),
+                         subToggle("Compact mode", &Config::isBetterTabCompact,
+                                   &Config::setBetterTabCompact),
                          subLabel("COLUMNS"),
                          subToggle("Star", &Config::isProShowStar, &Config::setProShowStar),
                          subToggle("Final Kills", &Config::isProShowFk, &Config::setProShowFk),

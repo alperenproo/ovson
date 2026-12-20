@@ -76,6 +76,23 @@ public final class ChatAPI {
     public static native void showTitle(String title, String subtitle, int fadeIn, int stay, int fadeOut);
 
     /**
+     * Changes chat lines that are already on screen, e.g. to animate colours.
+     * The editor gets the text of every piece of every visible line (with
+     * colour codes written into the text) and returns the new text, or the
+     * same text or null to leave it alone. Only what is drawn changes, not the
+     * chat history. Lines are not wrapped again, so keep the width; the game
+     * restores the original when it rebuilds the chat (chat settings or window
+     * size changed). Call it on the client thread, e.g. from Render2DEvent.
+     * Since API 1.3.
+     *
+     * @return how many lines changed
+     */
+    public static int editVisibleLines(java.util.function.UnaryOperator<String> editor) {
+        if (editor == null) throw new IllegalArgumentException("editor is null");
+        return net.ovson.api.internal.ChatLines.edit(editor);
+    }
+
+    /**
      * Clears all chat messages from the chat GUI.
      */
     public static native void clearChat();

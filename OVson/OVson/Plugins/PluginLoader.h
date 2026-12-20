@@ -7,6 +7,8 @@ namespace PluginLoader {
 
     std::wstring getAppDataDir();
 
+    std::wstring hooksJar();
+
     void initialize();
 
     void shutdown();

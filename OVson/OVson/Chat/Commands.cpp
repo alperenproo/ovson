@@ -19,6 +19,7 @@
 #include "../Utils/ReplaySpammer.h"
 #include "../Utils/SafeGuard.h"
 #include "ChatSDK.h"
+#include "ChatAPI_Bridge.h"
 #include "../Render/RenderHook.h"
 #include "../Services/IrcService.h"
 #include <algorithm>
@@ -72,6 +73,101 @@ bool CommandRegistry::tryDispatch(const std::string &message) {
   return true;
 }
 
+static std::string lowerCase(std::string s) {
+  for (char &c : s)
+    c = (char)tolower((unsigned char)c);
+  return s;
+}
+
+static const std::vector<std::string> kModeNames = {"1s", "2s", "3s", "4s", "4v4"};
+
+static std::vector<std::string> argumentOptions(const std::string &cmd, std::vector<std::string> before,
+                                                const std::vector<std::string> &players) {
+  static const std::unordered_map<std::string, std::vector<std::string>> kFirst = {
+      {"api", {"new"}},
+      {"mode", {"bedwars", "skywars", "duels"}},
+      {"lobbydebug", {"open"}},
+      {"ovmode", {"gui", "chat", "invisible"}},
+      {"tab", {"on", "off", "display", "sort", "order"}},
+      {"debugging", {"on", "off"}},
+      {"clickgui", {"on", "off"}},
+      {"tech", {"on", "off"}},
+      {"commands", {"on", "off"}},
+      {"teamreport", {"pc", "ac", "shout"}},
+      {"numdenicker", {"fk"}},
+      {"ac", {"on", "off", "toggle", "noslow", "autoblock", "eagle", "scaffold", "vl", "cooldown", "status"}},
+      {"irc", {"help", "list", "status", "refresh", "reconnect", "toggle", "sync", "ranks", "server"}},
+  };
+  static const std::vector<std::string> kPlayerCommands = {
+      "stats", "general", "urchin", "seraph", "dfkdr", "wfkdr", "mfkdr", "monthlyfkdr", "msg", "w", "tell"};
+
+  if (!before.empty() && before[0] == "-s" && (cmd == "stats" || cmd == "general"))
+    before.erase(before.begin());
+  if (before.empty()) {
+    if (std::find(kPlayerCommands.begin(), kPlayerCommands.end(), cmd) != kPlayerCommands.end())
+      return players;
+    auto it = kFirst.find(cmd);
+    return it != kFirst.end() ? it->second : std::vector<std::string>{};
+  }
+  if (before.size() != 1)
+    return {};
+  const std::string &first = before[0];
+  if (cmd == "stats")
+    return kModeNames;
+  if (cmd == "tab") {
+    if (first == "display") return {"star", "lvl", "fk", "fkdr", "wins", "wlr", "ws"};
+    if (first == "sort") return {"star", "fk", "fkdr", "wins", "wlr", "ws", "team"};
+    if (first == "order") return {"asc", "desc"};
+  }
+  if (cmd == "ac" && (first == "noslow" || first == "autoblock" || first == "eagle" || first == "scaffold"))
+    return {"on", "off"};
+  if (cmd == "irc" && first == "status")
+    return {"online", "offline"};
+  return {};
+}
+
+std::vector<std::string> CommandRegistry::complete(const std::string &text,
+                                                   const std::vector<std::string> &pluginCommands,
+                                                   const std::vector<std::string> &players) const {
+  const std::string &prefix = Config::getCommandPrefix();
+  if (text.compare(0, prefix.size(), prefix) != 0)
+    return {};
+
+  const size_t space = text.rfind(' ');
+  const bool isName = space == std::string::npos;
+  const size_t wordStart = isName ? prefix.size() : space + 1;
+  const std::string typed = lowerCase(text.substr(wordStart));
+
+  std::vector<std::string> options;
+  if (isName) {
+    for (const auto &entry : nameToHandler)
+      if (entry.first != "curentstate")
+        options.push_back(entry.first);
+    options.insert(options.end(), pluginCommands.begin(), pluginCommands.end());
+  } else {
+    std::istringstream words(text.substr(prefix.size(), space - prefix.size()));
+    std::string cmd, word;
+    words >> cmd;
+    std::vector<std::string> before;
+    while (words >> word)
+      before.push_back(lowerCase(word));
+    const std::string lowerCmd = lowerCase(cmd);
+    if (!has(cmd) && std::find(pluginCommands.begin(), pluginCommands.end(), lowerCmd) != pluginCommands.end())
+      options = players;
+    else
+      options = argumentOptions(cmd, before, players);
+  }
+
+  std::vector<std::string> result;
+  for (const std::string &option : options)
+    if (lowerCase(option).compare(0, typed.size(), typed) == 0)
+      result.push_back(text.substr(0, wordStart) + option);
+  std::sort(result.begin(), result.end(),
+            [](const std::string &a, const std::string &b) { return lowerCase(a) < lowerCase(b); });
+  result.erase(std::unique(result.begin(), result.end()), result.end());
+  return result;
+}
+
 void CommandRegistry::forEachCommand(
     const std::function<void(const std::string &)> &visitor) {
   for (std::unordered_map<std::string, CommandHandler>::const_iterator it =
@@ -95,6 +191,7 @@ void cmd_help(const std::string &args) {
   if (list.empty())
     list = "(no commands)";
   ChatSDK::showPrefixed(std::string("§7Commands: §f") + list);
+  ChatAPIBridge::printPluginCommands();
 }
 
 void cmd_api(const std::string &args) {
@@ -357,9 +454,21 @@ void cmd_stats(const std::string &args) {
           playerName.erase(playerName.begin());
   }
 
-  if (playerName.empty()) {
+  int mode = -1;
+  bool badMode = false;
+  const size_t space = playerName.find(' ');
+  if (space != std::string::npos) {
+    std::string modeName = lowerCase(playerName.substr(playerName.find_first_not_of(' ', space)));
+    playerName.erase(space);
+    auto it = std::find(kModeNames.begin(), kModeNames.end(), modeName);
+    badMode = it == kModeNames.end();
+    if (!badMode)
+      mode = (int)(it - kModeNames.begin());
+  }
+
+  if (playerName.empty() || badMode) {
     ChatSDK::showPrefixed("§cusage: §f" + Config::getCommandPrefix() +
-                          "stats [-s] <player>");
+                          "stats [-s] <player> [1s|2s|3s|4s|4v4]");
     return;
   }
 
@@ -375,7 +484,7 @@ void cmd_stats(const std::string &args) {
     ChatSDK::showPrefixed("§7Fetching stats for §f" + playerName + "§7...");
   }
 
-  ThreadTracker::spawn("Commands.cpp:379", [playerName, apiKey, keyless]() {
+  ThreadTracker::spawn("Commands.cpp:379", [playerName, apiKey, keyless, mode]() {
     SafeGuard::installSehTranslator();
     SafeGuard::run("Commands::statsLookup", [&]() {
       auto uuidOpt = Hypixel::getUuidByName(playerName);
@@ -411,6 +520,20 @@ void cmd_stats(const std::string &args) {
       Hypixel::PlayerStats stats = statsOpt.value();
       std::string realName =
           stats.displayName.empty() ? playerName : stats.displayName;
+
+      if (mode >= 0) {
+        if (!stats.hasBedwarsModes && stats.bedwarsWins + stats.bedwarsLosses > 0) {
+          RenderHook::enqueueTask([realName]() {
+            ChatSDK::showPrefixed("§cNo stats per mode available for §f" + realName);
+          });
+          return;
+        }
+        const Hypixel::BedwarsModeStats &m = stats.bedwarsModes[mode];
+        stats.bedwarsFinalKills = m.finalKills;
+        stats.bedwarsFinalDeaths = m.finalDeaths;
+        stats.bedwarsWins = m.wins;
+        stats.bedwarsLosses = m.losses;
+      }
 
       double fkdr =
           (stats.bedwarsFinalDeaths == 0)
@@ -549,6 +672,8 @@ void cmd_stats(const std::string &args) {
       }
 
       msg += rankDisplay + realName + " ";
+      if (mode >= 0)
+        msg += "§e" + kModeNames[mode] + " ";
 
       msg += "§7[§fFKDR§7] " + colorFkdr(fkdr) + fkdrSs.str() + " ";
       msg += "§7[§fFK§7] " + colorKills(stats.bedwarsFinalKills) +
@@ -1460,7 +1585,13 @@ void cmd_urchin(const std::string &args) {
   });
 }
 
-void cmd_mfkdr(const std::string &args) {
+void sessionStats(const std::string &args, Urchin::Period period) {
+  const bool daily = period == Urchin::Period::Daily;
+  const bool weekly = period == Urchin::Period::Weekly;
+  const std::string command = daily ? "dfkdr" : weekly ? "wfkdr" : "mfkdr";
+  const std::string name = daily ? "daily" : weekly ? "weekly" : "monthly";
+  const std::string title = daily ? "Daily" : weekly ? "Weekly" : "Monthly";
+
   std::string urchinKey = Config::getUrchinApiKey();
   if (urchinKey.empty()) {
     ChatSDK::showPrefixed("§c[Urchin] Urchin API key bulunamadı! Lütfen ayarlardan Urchin API key koyun.");
@@ -1477,19 +1608,19 @@ void cmd_mfkdr(const std::string &args) {
   }
 
   if (playerName.empty()) {
-    ChatSDK::showPrefixed("§cusage: §f" + Config::getCommandPrefix() + "mfkdr [player]");
+    ChatSDK::showPrefixed("§cusage: §f" + Config::getCommandPrefix() + command + " [player]");
     return;
   }
 
-  ChatSDK::showPrefixed("§7[Urchin] Fetching monthly Bedwars FKDR for §f" + playerName + "§7...");
+  ChatSDK::showPrefixed("§7[Urchin] Fetching " + name + " Bedwars FKDR for §f" + playerName + "§7...");
 
-  ThreadTracker::spawn("Commands.cpp:1540", [playerName]() {
+  ThreadTracker::spawn("Commands.cpp:1540", [playerName, period, name, title]() {
     SafeGuard::installSehTranslator();
-    SafeGuard::run("Commands::mfkdrLookup", [&]() {
-      auto mOpt = Urchin::getMonthlyStats(playerName, true);
+    SafeGuard::run("Commands::sessionStats", [&]() {
+      auto mOpt = Urchin::getSessionStats(period, playerName, true);
       if (!mOpt.has_value() || !mOpt->hasData) {
-        RenderHook::enqueueTask([playerName]() {
-          ChatSDK::showPrefixed("§c[Urchin] No monthly Bedwars stats found for §f" + playerName);
+        RenderHook::enqueueTask([playerName, name]() {
+          ChatSDK::showPrefixed("§c[Urchin] No " + name + " Bedwars stats found for §f" + playerName);
         });
         return;
       }
@@ -1506,8 +1637,8 @@ void cmd_mfkdr(const std::string &args) {
       snprintf(fkdrBuf, sizeof(fkdrBuf), "%.2f", fkdr);
       std::string fkdrCol = StatColors::getMcColor(StatColors::StatType::FKDR, fkdr);
 
-      std::string res = "§b[Urchin] §f" + realName + "§7's Monthly Bedwars Stats:";
-      res += "\n §7- Monthly FKDR: " + fkdrCol + fkdrBuf;
+      std::string res = "§b[Urchin] §f" + realName + "§7's " + title + " Bedwars Stats:";
+      res += "\n §7- " + title + " FKDR: " + fkdrCol + fkdrBuf;
       res += " §7(§a+" + std::to_string(fk) + " Final Kills§7, §c+" + std::to_string(fd) + " Final Deaths§7)";
 
       if (wins != 0 || losses != 0) {
@@ -1515,12 +1646,12 @@ void cmd_mfkdr(const std::string &args) {
         char wlrBuf[32];
         snprintf(wlrBuf, sizeof(wlrBuf), "%.2f", wlr);
         std::string wlrCol = StatColors::getMcColor(StatColors::StatType::WLR, wlr);
-        res += "\n §7- Monthly WLR: " + wlrCol + wlrBuf;
+        res += "\n §7- " + title + " WLR: " + wlrCol + wlrBuf;
         res += " §7(§a+" + std::to_string(wins) + " Wins§7, §c+" + std::to_string(losses) + " Losses§7)";
       }
 
       if (m.bedsBroken != 0 || m.bedsLost != 0) {
-        res += "\n §7- Monthly Beds: §a+" + std::to_string(m.bedsBroken) + " Broken§7, §c+" + std::to_string(m.bedsLost) + " Lost";
+        res += "\n §7- " + title + " Beds: §a+" + std::to_string(m.bedsBroken) + " Broken§7, §c+" + std::to_string(m.bedsLost) + " Lost";
       }
 
       if (!m.fromReadable.empty()) {
@@ -1533,6 +1664,10 @@ void cmd_mfkdr(const std::string &args) {
     });
   });
 }
+
+void cmd_dfkdr(const std::string &args) { sessionStats(args, Urchin::Period::Daily); }
+void cmd_wfkdr(const std::string &args) { sessionStats(args, Urchin::Period::Weekly); }
+void cmd_mfkdr(const std::string &args) { sessionStats(args, Urchin::Period::Monthly); }
 
 void cmd_seraph(const std::string &args) {
   std::string playerName = args;
@@ -1780,6 +1915,8 @@ void RegisterDefaultCommands() {
   CommandRegistry::instance().registerCommand("4s", cmd_play_four_four);
   CommandRegistry::instance().registerCommand("4v4", cmd_play_four_four_rush);
   CommandRegistry::instance().registerCommand("urchin", cmd_urchin);
+  CommandRegistry::instance().registerCommand("dfkdr", cmd_dfkdr);
+  CommandRegistry::instance().registerCommand("wfkdr", cmd_wfkdr);
   CommandRegistry::instance().registerCommand("mfkdr", cmd_mfkdr);
   CommandRegistry::instance().registerCommand("monthlyfkdr", cmd_mfkdr);
   CommandRegistry::instance().registerCommand("seraph", cmd_seraph);

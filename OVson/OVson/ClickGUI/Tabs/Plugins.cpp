@@ -34,7 +34,7 @@ static std::vector<std::string> readPluginLoadProblems() {
   size_t n;
   while ((n = fread(buf, 1, sizeof(buf), f)) > 0) all.append(buf, n);
   fclose(f);
-  size_t start = all.rfind("=== Starting Plugin Load ===");
+  size_t start = all.rfind("=== Plugin load ");
   if (start == std::string::npos) return out;
   std::string currentJar;
   size_t pos = start;
@@ -44,14 +44,13 @@ static std::vector<std::string> readPluginLoadProblems() {
     std::string line = all.substr(pos, end - pos);
     pos = end + 1;
     while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-    const std::string jarTag = "Loading plugin jar: ";
+    const std::string jarTag = "Jar: ";
     size_t j = line.find(jarTag);
     if (j != std::string::npos) { currentJar = line.substr(j + jarTag.size()); continue; }
-    if (line.find("Exception while inspecting class") != std::string::npos ||
-        line.find("Failed to load plugin") != std::string::npos ||
-        line.find("ScriptManager.init failed") != std::string::npos) {
-      size_t k = line.find_first_not_of(" ->");
-      std::string msg = (k == std::string::npos) ? line : line.substr(k);
+    const std::string errorTag = "ERROR: ";
+    const size_t k = line.find(errorTag);
+    if (k != std::string::npos && k <= 2) {
+      std::string msg = line.substr(k + errorTag.size());
       if (!currentJar.empty()) msg = currentJar + ": " + msg;
       if (msg.size() > 140) msg = msg.substr(0, 137) + "...";
       out.push_back(msg);

@@ -11,9 +11,9 @@ public final class OVsonAPI {
      * things; a new major version may remove or change them. A plugin states
      * the version it needs with {@code @PluginInfo(apiVersion = "1.1")}.
      */
-    public static final String VERSION = "1.2";
+    public static final String VERSION = "1.4";
     public static final int VERSION_MAJOR = 1;
-    public static final int VERSION_MINOR = 2;
+    public static final int VERSION_MINOR = 4;
 
     /**
      * Whether this API can run a plugin built for {@code required}

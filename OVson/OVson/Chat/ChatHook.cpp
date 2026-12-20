@@ -633,6 +633,10 @@ bool ChatHook::onClientSendMessage(const std::string &message)
 		// command handled. block original send
 		return true;
 	}
+	if (ChatAPIBridge::dispatchPluginCommand(message))
+	{
+		return true;
+	}
 
     JNIEnv* env = lc ? lc->getEnv() : nullptr;
     if (env) {
@@ -698,13 +702,14 @@ bool ChatHook::wasMessageSentRecentlyBySelf(const std::string& message) {
     return (!a.empty() && a == b);
 }
 
-std::string ChatHook::processIncomingChat(const std::string& unformatted, const std::string& rawJson) {
+std::string ChatHook::processIncomingChat(const std::string& unformatted, const std::string& originalJson) {
 	if (g_ignoreNextChat) {
 		g_ignoreNextChat = false;
-		return rawJson;
+		return originalJson;
 	}
 
-	if (EventDispatcher::postChatReceivedEvent(unformatted)) {
+	std::string rawJson = originalJson;
+	if (EventDispatcher::postChatReceivedEvent(unformatted, rawJson)) {
 		return "[CANCEL]";  // a plugin cancelled ChatReceivedEvent: hide it
 	}
 	OVson::Bedwars::Runtime::instance().onChatMessage(unformatted);

@@ -15,7 +15,8 @@ import net.ovson.api.model.*;
  * Colors are ARGB ints (0xAARRGGBB; alpha 0 = invisible).</p>
  *
  * <p><b>3D</b> (inside {@code Render3DEvent}): world coordinates. Shapes are
- * drawn through walls (no depth test).</p>
+ * drawn through walls (no depth test). More shapes, also ones that blocks
+ * hide: {@link Render3D}.</p>
  *
  * <p>Calls outside those events do nothing.</p>
  */

@@ -132,7 +132,7 @@ public:
     std::ostringstream ss;
     ss << std::fixed << std::setprecision(3) << "speed " << speed << " b/t (limit "
        << limit << ") using item " << p.useItemStreak << "t";
-b    flag(p, this, ss.str(), 1.0);
+    flag(p, this, ss.str(), 1.0);
   }
 };
 

@@ -2,6 +2,8 @@
 #include "../Plugins/PluginLoader.h"
 #include "../Java.h"
 #include "ChatSDK.h"
+#include "Commands.h"
+#include "../Config/Config.h"
 #include <string>
 
 static std::string JStringToStdString(JNIEnv* env, jstring jStr) {
@@ -134,7 +136,91 @@ JNIEXPORT jobject JNICALL Java_net_ovson_api_chat_ChatAPI_getNewMessages
     return list;
 }
 
+static jstring JNICALL CommandAPI_getPrefix(JNIEnv* env, jclass)
+{
+    return Lunar::createSafeJString(env, Config::getCommandPrefix());
+}
+
+static jboolean JNICALL CommandAPI_isBuiltIn(JNIEnv* env, jclass, jstring name)
+{
+    return CommandRegistry::instance().has(JStringToStdString(env, name)) ? JNI_TRUE : JNI_FALSE;
+}
+
 namespace ChatAPIBridge {
+    void registerCommandNatives(JNIEnv* env, jclass cls) {
+        if (!cls) return;
+        JNINativeMethod methods[] = {
+            {(char*)"getPrefix", (char*)"()Ljava/lang/String;", (void*)&CommandAPI_getPrefix},
+            {(char*)"isBuiltIn0", (char*)"(Ljava/lang/String;)Z", (void*)&CommandAPI_isBuiltIn},
+        };
+        PluginLoader::registerNativesSafe(env, cls, methods, (int)(sizeof(methods) / sizeof(methods[0])), "CommandAPI");
+    }
+
+    bool dispatchPluginCommand(const std::string& message) {
+        JNIEnv* env = lc ? lc->getEnv() : nullptr;
+        if (!env || !PluginLoader::hasPlugins()) return false;
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        jclass cls = PluginLoader::loadAPIClass(env, "net.ovson.api.command.CommandAPI");
+        if (!cls) return false;
+        bool handled = false;
+        jmethodID dispatch = env->GetStaticMethodID(cls, "dispatch", "(Ljava/lang/String;Ljava/lang/String;)Z");
+        jstring jmsg = Lunar::createSafeJString(env, message);
+        jstring jprefix = Lunar::createSafeJString(env, Config::getCommandPrefix());
+        if (dispatch && jmsg && jprefix) {
+            handled = env->CallStaticBooleanMethod(cls, dispatch, jmsg, jprefix) == JNI_TRUE;
+        }
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (jmsg) env->DeleteLocalRef(jmsg);
+        if (jprefix) env->DeleteLocalRef(jprefix);
+        env->DeleteLocalRef(cls);
+        return handled;
+    }
+
+    std::vector<std::string> pluginCommandNames() {
+        std::vector<std::string> out;
+        JNIEnv* env = lc ? lc->getEnv() : nullptr;
+        if (!env || !PluginLoader::hasPlugins()) return out;
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        jclass cls = PluginLoader::loadAPIClass(env, "net.ovson.api.command.CommandAPI");
+        if (!cls) return out;
+        jmethodID names = env->GetStaticMethodID(cls, "names", "()[Ljava/lang/String;");
+        jobjectArray list = names ? (jobjectArray)env->CallStaticObjectMethod(cls, names) : nullptr;
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        const jsize count = list ? env->GetArrayLength(list) : 0;
+        for (jsize i = 0; i < count; ++i) {
+            jstring name = (jstring)env->GetObjectArrayElement(list, i);
+            if (!name) continue;
+            out.push_back(JStringToStdString(env, name));
+            env->DeleteLocalRef(name);
+        }
+        if (list) env->DeleteLocalRef(list);
+        env->DeleteLocalRef(cls);
+        return out;
+    }
+
+    void printPluginCommands() {
+        JNIEnv* env = lc ? lc->getEnv() : nullptr;
+        if (!env || !PluginLoader::hasPlugins()) return;
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        jclass cls = PluginLoader::loadAPIClass(env, "net.ovson.api.command.CommandAPI");
+        if (!cls) return;
+        jmethodID help = env->GetStaticMethodID(cls, "help", "(Ljava/lang/String;)[Ljava/lang/String;");
+        jstring jprefix = Lunar::createSafeJString(env, Config::getCommandPrefix());
+        jobjectArray lines = help && jprefix ? (jobjectArray)env->CallStaticObjectMethod(cls, help, jprefix) : nullptr;
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        const jsize count = lines ? env->GetArrayLength(lines) : 0;
+        if (count > 0) ChatSDK::showPrefixed("§7Plugin commands:");
+        for (jsize i = 0; i < count; ++i) {
+            jstring line = (jstring)env->GetObjectArrayElement(lines, i);
+            if (!line) continue;
+            ChatSDK::showClientMessage(JStringToStdString(env, line));
+            env->DeleteLocalRef(line);
+        }
+        if (lines) env->DeleteLocalRef(lines);
+        if (jprefix) env->DeleteLocalRef(jprefix);
+        env->DeleteLocalRef(cls);
+    }
+
     void registerNatives(JNIEnv* env, jclass cls) {
         if (!cls) {
             return;

@@ -41,6 +41,7 @@ static int g_mouseY = 0;
 
 static float g_currentBoxWidth = 0.0f;
 static float g_currentBoxHeight = 0.0f;
+static float g_currentScale = 1.0f;
 static float g_lastScaleFactor = 2.0f;
 static float g_lastScaledWidth = 1920.0f;
 static float g_lastScaledHeight = 1080.0f;
@@ -132,7 +133,7 @@ static void colorToHsv(uint32_t color, float &hue, float &saturation, float &val
 
 struct CustomizePanelLayout {
   float panelX = 0, panelY = 0;
-  float panelW = 250.0f, panelH = 222.0f;
+  float panelW = 250.0f, panelH = 240.0f;
   float headerH = 24.0f;
   float svX = 0, svY = 0, svW = 226.0f, svH = 56.0f;
   float hueX = 0, hueY = 0, hueW = 226.0f, hueH = 8.0f;
@@ -141,6 +142,7 @@ struct CustomizePanelLayout {
   float opacLabelY = 0;
   float slX = 0, slY = 0, slW = 226.0f, slH = 6.0f;
   float titleY = 0;
+  float compactY = 0;
   float tglX = 0, tglW = 22.0f, tglH = 12.0f;
   float fldX = 0, fldW = 160.0f, fldH = 15.0f;
   float btnY = 0, btnH = 22.0f;
@@ -153,7 +155,7 @@ static CustomizePanelLayout getPanelLayout(float scaledWidth, float scaledHeight
                                            float scaledBoxW, float scaledBoxH) {
   CustomizePanelLayout l;
   l.panelW = 250.0f;
-  l.panelH = 222.0f;
+  l.panelH = 240.0f;
 
   if (g_customPanelX < 0.0f || g_customPanelY < 0.0f) {
     l.panelX = std::floor((scaledWidth - l.panelW) / 2.0f);
@@ -203,7 +205,8 @@ static CustomizePanelLayout getPanelLayout(float scaledWidth, float scaledHeight
   l.fldW = l.svW - 58.0f;
   l.fldH = 15.0f;
 
-  l.btnY = l.titleY + l.fldH + 10.0f;
+  l.compactY = l.titleY + l.fldH + 3.0f;
+  l.btnY = l.compactY + l.fldH + 10.0f;
   l.btnH = 22.0f;
   l.rBtnX = l.svX;
   l.rBtnW = 96.0f;
@@ -327,16 +330,17 @@ void handleMouseClick(int btn, int state, int x, int y) {
   g_mouseY = (int)my;
   if (!g_resizeMode || btn != 0) return;
 
-  float startX = std::floor((g_lastScaledWidth - g_currentBoxWidth * Config::getBetterTabScale()) / 2.0f);
+  float startX = std::floor((g_lastScaledWidth - g_currentBoxWidth * g_currentScale) / 2.0f);
   float startY = 15.0f;
-  float scale  = Config::getBetterTabScale();
+  float scale  = g_currentScale;
   float scaledBoxW = g_currentBoxWidth  * scale;
   float scaledBoxH = g_currentBoxHeight * scale;
 
   auto l = getPanelLayout(g_lastScaledWidth, g_lastScaledHeight, startX, startY, scaledBoxW, scaledBoxH);
 
   if (state == 1) { // mouse down
-    const bool onField = mx >= l.fldX && mx <= l.fldX + l.fldW && my >= l.titleY && my <= l.titleY + l.fldH;
+    const bool titleUsable = !Config::isBetterTabCompact();
+    const bool onField = titleUsable && mx >= l.fldX && mx <= l.fldX + l.fldW && my >= l.titleY && my <= l.titleY + l.fldH;
     if (!onField) commitTitleEdit();
 
     if (mx >= l.panelX && mx <= l.panelX + l.panelW &&
@@ -351,8 +355,13 @@ void handleMouseClick(int btn, int state, int x, int y) {
         return;
       }
 
-      if (mx >= l.tglX && mx < l.fldX - 4.0f && my >= l.titleY - 1.0f && my <= l.titleY + l.fldH + 1.0f) {
+      if (titleUsable && mx >= l.tglX && mx < l.fldX - 4.0f && my >= l.titleY - 1.0f && my <= l.titleY + l.fldH + 1.0f) {
         Config::setBetterTabTitleEnabled(!Config::isBetterTabTitleEnabled());
+        return;
+      }
+
+      if (mx >= l.tglX && mx <= l.svX + l.svW && my >= l.compactY && my <= l.compactY + l.fldH) {
+        Config::setBetterTabCompact(!Config::isBetterTabCompact());
         return;
       }
 
@@ -368,6 +377,7 @@ void handleMouseClick(int btn, int state, int x, int y) {
         Config::setBetterTabBgColor(0x000000);
         Config::setBetterTabBgAlpha(0.5f);
         Config::setBetterTabTitleEnabled(true);
+        Config::setBetterTabCompact(false);
         Config::setBetterTabTitle("OVSON OVERLAY - PLAYING BEDWARS ON HYPIXEL.NET");
         g_titleEditing = false;
         colorToHsv(0x000000, g_colorHue, g_colorSat, g_colorVal);
@@ -447,9 +457,9 @@ void handleMouseMove(int x, int y) {
   g_mouseY = (int)my;
   if (!g_resizeMode) return;
 
-  float startX = std::floor((g_lastScaledWidth - g_currentBoxWidth * Config::getBetterTabScale()) / 2.0f);
+  float startX = std::floor((g_lastScaledWidth - g_currentBoxWidth * g_currentScale) / 2.0f);
   float startY = 15.0f;
-  float scale  = Config::getBetterTabScale();
+  float scale  = g_currentScale;
   float scaledBoxW = g_currentBoxWidth  * scale;
   float scaledBoxH = g_currentBoxHeight * scale;
 
@@ -1272,6 +1282,35 @@ static std::string fmtCommas(long long n) {
   return s;
 }
 
+static std::string fmtShort(long long n) {
+  if (n < 1000) return std::to_string(n);
+  const bool million = n >= 1000000;
+  const long long tenths = n / (million ? 100000 : 100);
+  std::string s = std::to_string(tenths / 10);
+  if (tenths < 100 && tenths % 10) s += "." + std::to_string(tenths % 10);
+  return s + (million ? "m" : "k");
+}
+
+static std::string starNumber(const std::string &level) {
+  std::string out;
+  for (size_t i = 0; i < level.size(); ++i) {
+    if ((unsigned char)level[i] == 0xC2 && i + 2 < level.size() && (unsigned char)level[i + 1] == 0xA7) {
+      out += level.substr(i, 3);
+      i += 2;
+    } else if (level[i] >= '0' && level[i] <= '9') {
+      out += level[i];
+    }
+  }
+  return out;
+}
+
+static std::string withoutBrackets(const std::string &text) {
+  std::string out;
+  for (char c : text)
+    if (c != '[' && c != ']') out += c;
+  return out;
+}
+
 static uint32_t teamColorToRGB(const std::string &team) {
   if (team == "Red")
     return 0xFFFF5555;
@@ -1679,6 +1718,33 @@ struct Decorated {
   bool hasRealName;
 };
 
+static void splitRows(const std::vector<Decorated> &rows, std::vector<size_t> &left,
+                      std::vector<size_t> &right) {
+  std::vector<std::string> teams;
+  size_t noTeam = 0;
+  for (const Decorated &row : rows) {
+    const std::string &team = row.stats.teamColor;
+    if (team.empty())
+      ++noTeam;
+    else if (std::find(teams.begin(), teams.end(), team) == teams.end())
+      teams.push_back(team);
+  }
+  left.clear();
+  right.clear();
+  if (teams.size() == 2 && noTeam * 2 < rows.size()) {
+    const std::string &leftTeam = (std::min)(teams[0], teams[1]);
+    for (size_t r = 0; r < rows.size(); ++r)
+      if (!rows[r].stats.teamColor.empty())
+        (rows[r].stats.teamColor == leftTeam ? left : right).push_back(r);
+    for (size_t r = 0; r < rows.size(); ++r)
+      if (rows[r].stats.teamColor.empty())
+        (left.size() <= right.size() ? left : right).push_back(r);
+    return;
+  }
+  for (size_t r = 0; r < rows.size(); ++r)
+    (r < (rows.size() + 1) / 2 ? left : right).push_back(r);
+}
+
 static std::vector<Decorated> g_cachedRows;
 static std::mutex g_cacheMutex;
 static ULONGLONG g_lastUpdate = 0;
@@ -1959,12 +2025,14 @@ static void renderCustomizePanel(RenderCtx &ctx, const CustomizePanelLayout &l, 
   {
     resetGLState();
     glDisable(GL_TEXTURE_2D);
-    const bool titleOn = Config::isBetterTabTitleEnabled();
-    const float sy = l.titleY + (l.fldH - l.tglH) / 2.0f;
+    const bool compactOn = Config::isBetterTabCompact();
+    const bool titleOn = Config::isBetterTabTitleEnabled() && !compactOn;
     float ar2 = ((accentCol >> 16) & 0xFF) / 255.0f;
     float ag2 = ((accentCol >> 8) & 0xFF) / 255.0f;
     float ab2 = (accentCol & 0xFF) / 255.0f;
-    if (titleOn) glColor4f(ar2, ag2, ab2, 1.0f);
+    auto drawToggle = [&](float rowY, bool on) {
+    const float sy = rowY + (l.fldH - l.tglH) / 2.0f;
+    if (on) glColor4f(ar2, ag2, ab2, 1.0f);
     else glColor4f(0.22f, 0.24f, 0.29f, 1.0f);
     glBegin(GL_QUADS);
     glVertex2f(l.tglX, sy);
@@ -1973,7 +2041,7 @@ static void renderCustomizePanel(RenderCtx &ctx, const CustomizePanelLayout &l, 
     glVertex2f(l.tglX, sy + l.tglH);
     glEnd();
     const float knob = l.tglH - 4.0f;
-    const float kx = titleOn ? l.tglX + l.tglW - knob - 2.0f : l.tglX + 2.0f;
+    const float kx = on ? l.tglX + l.tglW - knob - 2.0f : l.tglX + 2.0f;
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
     glBegin(GL_QUADS);
     glVertex2f(kx, sy + 2.0f);
@@ -1981,6 +2049,9 @@ static void renderCustomizePanel(RenderCtx &ctx, const CustomizePanelLayout &l, 
     glVertex2f(kx + knob, sy + 2.0f + knob);
     glVertex2f(kx, sy + 2.0f + knob);
     glEnd();
+    };
+    drawToggle(l.titleY, titleOn);
+    drawToggle(l.compactY, compactOn);
 
     const bool hField = g_mouseX >= l.fldX && g_mouseX <= l.fldX + l.fldW &&
                         g_mouseY >= l.titleY && g_mouseY <= l.titleY + l.fldH;
@@ -2012,6 +2083,8 @@ static void renderCustomizePanel(RenderCtx &ctx, const CustomizePanelLayout &l, 
 
     drawString(ctx, titleOn ? "\xC2\xA7" "fTitle" : "\xC2\xA7" "7Title", l.tglX + l.tglW + 5.0f,
                l.titleY + 4.0f, 0xFFFFFFFF);
+    drawString(ctx, compactOn ? "\xC2\xA7" "fCompact mode" : "\xC2\xA7" "7Compact mode", l.tglX + l.tglW + 5.0f,
+               l.compactY + 4.0f, 0xFFFFFFFF);
 
     std::string shown = g_titleEditing ? g_titleBuffer : Config::getBetterTabTitle();
     const size_t maxBytes = (size_t)(std::max)(4.0f, (l.fldW - 10.0f) / 5.0f);
@@ -2668,6 +2741,7 @@ void render(void *hdcPtr) {
               return desc ? (a.key > b.key) : (a.key < b.key);
             });
 
+  const bool compact = Config::isBetterTabCompact();
   Column cols[COL_COUNT] = {
       {COL_HP, "HP", 0, 0.0f, Config::isProShowHp()},
       {COL_STAR, "Star", 0, 0.0f, Config::isProShowStar()},
@@ -2681,15 +2755,20 @@ void render(void *hdcPtr) {
       {COL_WINS, "Wins", 0, 0.0f, Config::isProShowWins()},
       {COL_WLR, "WLR", 0, 0.0f, Config::isProShowWlr()},
       {COL_WS, "WS", 0, 0.0f, Config::isProShowWs()},
-      {COL_TAGS, "Tags", 0, 0.0f, Config::isProShowTags()},
+      {COL_TAGS, "Tags", 0, 0.0f, Config::isProShowTags() && !compact},
       {COL_PING, "Ping", 0, 0.0f, Config::isProShowPing()},
   };
+  if (compact) {
+    cols[COL_STAR].title = "\xE2\x9C\xAB";
+    cols[COL_FINALS].title = "FK";
+  }
+  const bool inlineTags = compact && Config::isProShowTags();
   std::vector<int> activeIdx;
   for (int i = 0; i < COL_COUNT; ++i)
     if (cols[i].enabled)
       activeIdx.push_back(i);
 
-  auto cellFor = [](ColKey k, const Hypixel::PlayerStats &s,
+  auto cellFor = [compact, inlineTags](ColKey k, const Hypixel::PlayerStats &s,
                     const std::string &name, int ping, const std::string &lookupName, bool hasRealName) -> Cell {
     double fkdr = (s.bedwarsFinalDeaths == 0)
                       ? (double)s.bedwarsFinalKills
@@ -2706,7 +2785,7 @@ void render(void *hdcPtr) {
 
     bool hasStats = s.isFetched;
     auto fmtStat = [&](int val) -> std::string {
-      return (hasStats && (!s.isNicked || hasRealName || Hypixel::isFreshAccount(s))) ? fmtCommas(val) : "-";
+      return (hasStats && (!s.isNicked || hasRealName || Hypixel::isFreshAccount(s))) ? (compact ? fmtShort(val) : fmtCommas(val)) : "-";
     };
     auto fmtVal2 = [&](double val) -> std::string {
       return (hasStats && (!s.isNicked || hasRealName || Hypixel::isFreshAccount(s))) ? fmt2(val) : "-";
@@ -2717,14 +2796,16 @@ void render(void *hdcPtr) {
       return {std::to_string(s.inGameHealth), hpToColor(s.inGameHealth)};
     case COL_STAR: {
       if (s.isNicked && !hasRealName)
-        return {"\xC2\xA7"
-                "4[NICKED]",
+        return {compact ? "\xC2\xA7" "4NICK"
+                        : "\xC2\xA7" "4[NICKED]",
                 0xFFFFFFFF};
       if (Hypixel::isFreshAccount(s))
-        return {"\xC2\xA7"
-                "5[FRESH]",
+        return {compact ? "\xC2\xA7" "5NEW"
+                        : "\xC2\xA7" "5[FRESH]",
                 0xFFAA00AA};
-      return {hasStats ? BedwarsStars::GetFormattedLevel(s) : "-",
+      return {!hasStats ? "-"
+                        : compact ? starNumber(BedwarsStars::GetFormattedLevel(s))
+                                  : BedwarsStars::GetFormattedLevel(s),
               hasStats ? StatColors::getColor(StatColors::StatType::Star,
                                               s.bedwarsStar)
                        : defaultColor};
@@ -2734,6 +2815,8 @@ void render(void *hdcPtr) {
       if (Anticheat::isPlayerFlagged(lookupName)) {
         displayName += " \xC2\xA7" "c\xE2\x9A\xA0"; // " §c⚠"
       }
+      if (inlineTags && s.areTagsFetched && !s.tagsDisplay.empty() && s.tagsDisplay != "-")
+        displayName += (s.tagsDisplay[0] == ' ' ? "" : " ") + withoutBrackets(s.tagsDisplay);
       return {displayName, teamColorToRGB(s.teamColor)};
     }
     case COL_FINALS:
@@ -2824,7 +2907,7 @@ void render(void *hdcPtr) {
       if (cellW > maxW)
         maxW = cellW;
     }
-    cols[idx].width = std::floor(maxW + 8.0f);
+    cols[idx].width = std::floor(maxW + (compact ? 6.0f : 8.0f));
   }
 
   std::vector<std::string> footerLines;
@@ -2879,33 +2962,67 @@ void render(void *hdcPtr) {
   float totalWidth = 0;
   for (int idx : activeIdx)
     totalWidth += cols[idx].width;
-  float spacing = 4.0f;
+  float spacing = compact ? 0.0f : 4.0f;
   if (!activeIdx.empty())
     totalWidth += spacing * (activeIdx.size() - 1);
-  float padding = 8.0f;
-  float boxWidth = std::floor(totalWidth + padding * 2.0f);
+  float padding = compact ? 4.0f : 8.0f;
+  const float tableWidth = totalWidth - (compact ? 6.0f : 0.0f);
+  const float tableGap = 14.0f;
   const std::string titleText = betterTabTitleText();
-  const bool showTitle = Config::isBetterTabTitleEnabled() && (!titleText.empty() || g_titleEditing);
+  const bool showTitle = !compact && Config::isBetterTabTitleEnabled() && (!titleText.empty() || g_titleEditing);
   const int titleW = showTitle ? measure(ctx, titleText) : 0;
-  if (showTitle && std::floor(titleW + padding * 2.0f) > boxWidth)
-    boxWidth = std::floor(titleW + padding * 2.0f);  // a long custom title widens the box
-  for (const std::string &fl : footerLines) {
-    float fw = (float)measure(ctx, fl);
-    if (std::floor(fw + padding * 2.0f) > boxWidth)
-      boxWidth = std::floor(fw + padding * 2.0f);
-  }
+  float textWidth = (float)titleW;
+  if (!compact)
+    for (const std::string &fl : footerLines)
+      textWidth = (std::max)(textWidth, (float)measure(ctx, fl));
 
-  float rowHeight = 10.0f;
-  float headerHeight = 12.0f;
+  float rowHeight = compact ? 9.0f : 10.0f;
+  float headerHeight = compact ? 10.0f : 12.0f;
   float titleHeight = showTitle ? 14.0f : 0.0f;
-  float boxHeight = std::floor(titleHeight + headerHeight +
-                               (rows.size() * rowHeight) + padding * 1.5f);
-  if (!footerLines.empty())
-    boxHeight += std::floor((footerLines.size() * rowHeight) + 6.0f);
+  auto boxWidthFor = [&](float tables) {
+    return std::floor((std::max)(tables, textWidth) + padding * 2.0f);
+  };
+  auto boxHeightFor = [&](size_t rowCount) {
+    float h = std::floor(titleHeight + headerHeight + (rowCount * rowHeight) + padding * 1.5f);
+    if (!footerLines.empty())
+      h += std::floor((footerLines.size() * rowHeight) + 6.0f);
+    return h;
+  };
 
   float scale = Config::getBetterTabScale();
-  float startX = std::floor((scaledWidth - (boxWidth * scale)) / 2.0f);
   float startY = 15.0f;
+  float boxWidth = boxWidthFor(tableWidth);
+  float boxHeight = boxHeightFor(rows.size());
+
+  std::vector<size_t> sides[2];
+  for (size_t r = 0; r < rows.size(); ++r)
+    sides[0].push_back(r);
+  int sideCount = 1;
+  if (rows.size() > 16) {
+    const float roomW = scaledWidth - 8.0f;
+    const float roomH = (std::max)(60.0f, scaledHeight - startY - 50.0f);
+    static bool s_crowded = false;
+    if (!g_resizingTab)
+      s_crowded = boxHeight * scale > roomH;
+    if (s_crowded) {
+      std::vector<size_t> left, right;
+      splitRows(rows, left, right);
+      const float w2 = boxWidthFor(tableWidth * 2.0f + tableGap);
+      const float h2 = boxHeightFor((std::max)(left.size(), right.size()));
+      const float fitOne = (std::min)(roomW / boxWidth, roomH / boxHeight);
+      const float fitTwo = (std::min)(roomW / w2, roomH / h2);
+      if (fitTwo >= fitOne) {
+        sides[0] = std::move(left);
+        sides[1] = std::move(right);
+        sideCount = 2;
+        boxWidth = w2;
+        boxHeight = h2;
+      }
+      scale = (std::min)(scale, (std::max)(fitOne, fitTwo));
+    }
+  }
+  g_currentScale = scale;
+  float startX = std::floor((scaledWidth - (boxWidth * scale)) / 2.0f);
 
   g_currentBoxWidth = boxWidth;
   g_currentBoxHeight = boxHeight;
@@ -2963,6 +3080,14 @@ void render(void *hdcPtr) {
   bindFontTexture(ctx);
 
   float currentY = startY + padding;
+  auto drawFitted = [&](const std::string &text, int w, uint32_t color) {
+    const float fit = (std::min)(1.0f, (boxWidth - padding * 2.0f) / (float)(std::max)(1, w));
+    glPushMatrix();
+    glTranslatef(startX + (boxWidth - w * fit) / 2.0f, currentY + 4.0f * (1.0f - fit), 0.0f);
+    glScalef(fit, fit, 1.0f);
+    drawString(ctx, text, 0.0f, 0.0f, color);
+    glPopMatrix();
+  };
 
   if (showTitle) {
     uint32_t rainbow = getRainbow(2.0f);
@@ -2972,43 +3097,67 @@ void render(void *hdcPtr) {
   }
   currentY += titleHeight;
 
-  float currentX = startX + padding;
-  for (size_t ci = 0; ci < activeIdx.size(); ++ci) {
-    int idx = activeIdx[ci];
-    float cx = std::floor(currentX);
-    int titleW = measure(ctx, cols[idx].title);
-    if (cols[idx].align == 0.5f)
-      cx = std::floor(currentX + (cols[idx].width - titleW) / 2.0f);
-    else if (cols[idx].align == 1.0f)
-      cx = std::floor(currentX + cols[idx].width - titleW);
-    drawString(ctx, cols[idx].title, cx, currentY, 0xFFFFFFFF);
-    currentX += cols[idx].width + spacing;
+  const float tablesTop = currentY;
+  float tableX = startX + padding;
+  if (sideCount == 2) {
+    tableX = std::floor(startX + (boxWidth - tableWidth * 2.0f - tableGap) / 2.0f);
+    const float midX = tableX + tableWidth + tableGap / 2.0f - (compact ? 0.0f : 4.0f);
+    const float midBottom = tablesTop + headerHeight +
+                            (std::max)(sides[0].size(), sides[1].size()) * rowHeight - 1.0f;
+    glDisable(GL_TEXTURE_2D);
+    glColor4f(1.0f, 1.0f, 1.0f, 0.25f);
+    glBegin(GL_QUADS);
+    glVertex2f(midX, tablesTop);
+    glVertex2f(midX, midBottom);
+    glVertex2f(midX + 1.0f, midBottom);
+    glVertex2f(midX + 1.0f, tablesTop);
+    glEnd();
+    glEnable(GL_TEXTURE_2D);
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
   }
-  currentY += headerHeight;
-
-  for (size_t r = 0; r < rows.size(); ++r) {
-    currentX = startX + padding;
+  for (int side = 0; side < sideCount; ++side) {
+    currentY = tablesTop;
+    float currentX = tableX;
     for (size_t ci = 0; ci < activeIdx.size(); ++ci) {
       int idx = activeIdx[ci];
-      const Cell &c = rowCells[r][ci];
       float cx = std::floor(currentX);
-      int w = measure(ctx, c.text);
+      int titleW = measure(ctx, cols[idx].title);
       if (cols[idx].align == 0.5f)
-        cx = std::floor(currentX + cols[idx].width / 2.0f - w / 2.0f);
+        cx = std::floor(currentX + (cols[idx].width - titleW) / 2.0f);
       else if (cols[idx].align == 1.0f)
-        cx = std::floor(currentX + cols[idx].width - w);
-
-      if (cols[idx].key == COL_NAME) {
-        drawHead(ctx, tmForRows, rows[r].npi, rows[r].glTexId, cx,
-                 std::floor(currentY + 0.5f), 8.0f);
-        drawString(ctx, c.text, cx + 10.0f, currentY, c.color);
-      } else {
-        drawString(ctx, c.text, cx, currentY, c.color);
-      }
+        cx = std::floor(currentX + cols[idx].width - titleW);
+      drawString(ctx, cols[idx].title, cx, currentY, compact ? 0xFFAAAAAA : 0xFFFFFFFF);
       currentX += cols[idx].width + spacing;
     }
-    currentY += rowHeight;
+    currentY += headerHeight;
+
+    for (size_t r : sides[side]) {
+      currentX = tableX;
+      for (size_t ci = 0; ci < activeIdx.size(); ++ci) {
+        int idx = activeIdx[ci];
+        const Cell &c = rowCells[r][ci];
+        float cx = std::floor(currentX);
+        int w = measure(ctx, c.text);
+        if (cols[idx].align == 0.5f)
+          cx = std::floor(currentX + cols[idx].width / 2.0f - w / 2.0f);
+        else if (cols[idx].align == 1.0f)
+          cx = std::floor(currentX + cols[idx].width - w);
+
+        if (cols[idx].key == COL_NAME) {
+          drawHead(ctx, tmForRows, rows[r].npi, rows[r].glTexId, cx,
+                   std::floor(currentY + 0.5f), 8.0f);
+          drawString(ctx, c.text, cx + 10.0f, currentY, c.color);
+        } else {
+          drawString(ctx, c.text, cx, currentY, c.color);
+        }
+        currentX += cols[idx].width + spacing;
+      }
+      currentY += rowHeight;
+    }
+    tableX += tableWidth + tableGap;
   }
+  currentY = tablesTop + headerHeight +
+             (std::max)(sides[0].size(), sides[1].size()) * rowHeight;
 
   if (tmForRows)
     ctx.env->DeleteLocalRef(tmForRows);
@@ -3017,7 +3166,8 @@ void render(void *hdcPtr) {
     currentY += 4.0f;
     for (const std::string &fl : footerLines) {
       int w = measure(ctx, fl);
-      drawString(ctx, fl, startX + (boxWidth - w) / 2.0f, currentY, 0xFFFFFFFF);
+      if (compact) drawFitted(fl, w, 0xFFFFFFFF);
+      else drawString(ctx, fl, startX + (boxWidth - w) / 2.0f, currentY, 0xFFFFFFFF);
       currentY += rowHeight;
     }
   }

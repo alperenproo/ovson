@@ -1,6 +1,7 @@
 #pragma once
 #include <jni.h>
 #include <string>
+#include <vector>
 
 namespace OVson::TabNames {
 
@@ -10,6 +11,8 @@ bool isShown();
 void show(JNIEnv *env, jobject playerInfo, jobject component);
 
 void fillNow();
+
+std::vector<std::string> playerNames();
 
 void restoreAll(JNIEnv *env);
 

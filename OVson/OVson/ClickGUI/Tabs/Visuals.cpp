@@ -674,7 +674,7 @@ static void visualsCardTabListOverlay(TabCtx &ctx) {
       !(s_ddMenuOpen &&
         isHovered(ctx.mx, ctx.my, s_ddMenuX, s_ddMenuY, s_ddMenuW, s_ddMenuH));
   const float alpha = ctx.alpha;
-  if (shouldShowInSearch("Tab List Overlay", "Show stats next to names in player TAB list BetterTab")) {
+  if (shouldShowInSearch("Tab List Overlay", "Show stats next to names in player TAB list BetterTab Compact mode")) {
     bool hTab = isHovered(mx, my, mainX + 190, cy - 10, g_w - 210, 85);
     glDisable(GL_TEXTURE_2D);
     drawThemeCard(mainX + 190, cy - 10, g_w - 210, 85, hTab, alpha);
@@ -720,6 +720,20 @@ static void visualsCardTabListOverlay(TabCtx &ctx) {
         if (clickEvent && hCustomizeBtn) {
             BetterTab::setResizeMode(true);
             ClickGUI::setOpen(false);
+            customizeClicked = true;
+        }
+
+        const bool compact = Config::isBetterTabCompact();
+        const float cmpX = btnX - btnW - 8.0f;
+        const bool hCompactBtn = isHovered(mx, my, cmpX, btnY, btnW, btnH);
+        glDisable(GL_TEXTURE_2D);
+        drawThemeButton(cmpX, btnY, btnW, btnH, hCompactBtn, compact, alpha);
+        glEnable(GL_TEXTURE_2D);
+        drawTextC(cmpX, btnY, btnW, btnH, compact ? "Compact: on" : "Compact: off",
+                  applyAlpha(compact || hCompactBtn ? 0xFFFFFFFF : 0xFFC8CBD2, alpha),
+                  0.40f);
+        if (clickEvent && hCompactBtn) {
+            Config::setBetterTabCompact(!compact);
             customizeClicked = true;
         }
     }

@@ -49,6 +49,30 @@ public final class KeybindAPI {
         return Mc.getBool0(invoke(keyboardIsKeyDown, key));
     }
 
+    private static Method mouseEventWheel;
+
+    /** Wheel movement of the mouse event being handled (internal). */
+    public static int getEventWheel() {
+        if (mouseEventWheel == null) mouseEventWheel = lwjgl("org.lwjgl.input.Mouse", "getEventDWheel");
+        return Mc.getInt0(invoke(mouseEventWheel));
+    }
+
+    private static Method displayActive;
+
+    /** Whether the game window is in front; true when that is unknown (internal). */
+    public static boolean isWindowActive() {
+        if (displayActive == null) displayActive = lwjgl("org.lwjgl.opengl.Display", "isActive");
+        return !Boolean.FALSE.equals(invoke(displayActive));
+    }
+
+    private static Method enableRepeat;
+
+    /** Whether a held key sends key events again and again (internal). */
+    public static void setRepeat(boolean on) {
+        if (enableRepeat == null) enableRepeat = lwjgl("org.lwjgl.input.Keyboard", "enableRepeatEvents", boolean.class);
+        invoke(enableRepeat, on);
+    }
+
     public static boolean isMouseDown(int button) {
         if (mouseIsButtonDown == null) mouseIsButtonDown = lwjgl("org.lwjgl.input.Mouse", "isButtonDown", int.class);
         return Mc.getBool0(invoke(mouseIsButtonDown, button));

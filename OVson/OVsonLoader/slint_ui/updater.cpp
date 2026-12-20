@@ -515,7 +515,18 @@ void markStartedOk() {
   if (_wfopen_s(&f, markerPath().c_str(), L"wb") == 0 && f) {
     fputs("ok", f);
     fclose(f);
+  } else {
+    return;
   }
+  startWorker([]() {
+    const std::wstring old = exePath() + L".old";
+    for (int i = 1; i <= 150 && !s_stopping.load(); ++i) {
+      Sleep(100);
+      if (i >= 30 && i % 10 == 0 &&
+          (DeleteFileW(old.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND))
+        return;
+    }
+  });
 }
 
 bool installAndRelaunch(bool relaunch) {

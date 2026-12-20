@@ -135,6 +135,7 @@ namespace {
 
 std::atomic<bool> g_minimizeToTray{true};
 std::atomic<bool> g_autoCheckUpdates{true};
+std::atomic<bool> g_republishUpdate{false};
 bool g_postUpdate = false;
 const char *const kNewsGist = "https://gist.githubusercontent.com/alperenproo/125c7a70728a16fdad215ca57adc0edc/raw/";
 std::atomic<bool> g_overviewFromGist{false};
@@ -1444,6 +1445,7 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         uiHandle->set_update_state(1);
         uiHandle->set_update_available(true);
         Updater::startCheck();
+        g_republishUpdate.store(true);
       }
     } else {
       uiHandle->set_update_state(0);
@@ -1522,9 +1524,6 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
       int pct = Updater::downloadPct();
 
       if (g_autoCheckUpdates.load()) {
-        if (st == Updater::State::UpdateAvailable &&
-            Updater::info().remoteVersion != Updater::rolledBackVersion())
-          Updater::startDownload();
         const ULONGLONG nowMs = GetTickCount64();
         if ((st == Updater::State::UpToDate || st == Updater::State::Failed) &&
             nowMs - lastCheckMs > 6ULL * 3600 * 1000) {
@@ -1532,7 +1531,7 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
           Updater::startCheck();
         }
       }
-      if (st != lastState || pct != lastPct) {
+      if (g_republishUpdate.exchange(false) || st != lastState || pct != lastPct) {
         lastState = st;
         lastPct = pct;
         std::string statusText;

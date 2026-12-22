@@ -112,7 +112,6 @@ Type these in the game chat. `.help` lists all of them.
 | `.teamreport [pc\|ac\|shout]` | sends the teams' stats to that chat |
 | `.1s` `.2s` `.3s` `.4s` `.4v4` | queue Solo, Doubles, 3v3v3v3, 4v4v4v4, 4v4 |
 | `.ac on\|off`, `.ac status` | anticheat |
-| `.reportspam on\|off` | report helper for replays |
 | `.api new <key>`, `.noapikey` | set an API key, switch keyless mode |
 | `.irc help`, `.msg <user> <message>` | IRC |
 | `.clickgui on\|off`, `.clearcache`, `.debugging on\|off` | menu, cached stats, debug messages |
